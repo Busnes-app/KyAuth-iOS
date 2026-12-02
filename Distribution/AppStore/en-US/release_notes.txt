@@ -1,3 +1,5 @@
+KyAuth is now Krotri Auth, shown as Auth on the Home Screen. Your codes, pairing and settings are unchanged.
+
 This update supports KyIdentity's latest secure pairing and app sign-in:
 
 - QR pairing proves possession of the pairing token without sending it and verifies the server's reply before saving the pairing.

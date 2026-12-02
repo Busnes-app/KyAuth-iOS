@@ -115,12 +115,12 @@ struct TokenClientTests {
     @Test func parse() {
         #expect(TokenClient.parse(status: 200, json: ["id_token": "eyJ.x.y"]) == .success(idToken: "eyJ.x.y"))
         #expect(TokenResult.success(idToken: "secret").description == "success(redacted)")
-        #expect(TokenClient.parse(status: 200, json: ["access_token": "a"]) == .failure("KyIdentity returned no identity token."))
+        #expect(TokenClient.parse(status: 200, json: ["access_token": "a"]) == .failure("\(Brand.identityName) returned no identity token."))
         #expect(TokenClient.parse(status: 400, json: ["error_description": "signon_not_permitted"])
             == .failure("This account cannot sign in to apps from this device right now. Use web sign-in."))
-        #expect(TokenClient.parse(status: 400, json: ["error_description": "something_new"]) == .failure("KyIdentity refused the sign-in (400)."))
+        #expect(TokenClient.parse(status: 400, json: ["error_description": "something_new"]) == .failure("\(Brand.identityName) refused the sign-in (400)."))
         if case .failure(let message) = TokenClient.parse(status: 400, json: ["error_description": "device_signon_disabled"]) {
-            #expect(message.contains("KyIdentity devices page"))
+            #expect(message.contains("\(Brand.identityName) devices page"))
         } else {
             Issue.record("expected failure")
         }
@@ -152,7 +152,7 @@ struct SignOnHandoffTests {
 
     @Test func acceptsAWellFormedRequest() throws {
         let accepted = try SignOnHandoff.validate(request(), nonce: nonce, paired: paired, now: now)
-        #expect(accepted.consumer.name == "KyPost")
+        #expect(accepted.consumer.name == Brand.mailName)
         #expect(accepted.origin == "https://relay.example.com")
         #expect(accepted.cnf == nil)
         #expect(SignOnHandoff.returnURL(accepted.consumer, nonce: nonce)?.absoluteString == "kypost://kyidentity-signon?nonce=\(nonce)")
@@ -217,9 +217,9 @@ struct SignOnHandoffTests {
         #expect(refusal(request(["clientId": "a b"]), paired: paired) == "The app sent an invalid sign-in request.")
         #expect(refusal(request(["origin": "https://relay.example.com/"]), paired: paired) == "The server address must use HTTPS.")
         #expect(refusal(request(["origin": "http://relay.example.com"]), paired: paired) == "The server address must use HTTPS.")
-        #expect(refusal(request(), paired: nil) == "KyAuth is not paired with KyIdentity.")
-        #expect(refusal(request(["issuer": "https://other.example.com"]), paired: paired) == "KyAuth is paired with a different KyIdentity server.")
-        #expect(refusal(request(["issuer": "https://id.example.com/sub"]), paired: paired) == "KyAuth is paired with a different KyIdentity server.")
+        #expect(refusal(request(), paired: nil) == "\(Brand.name) is not paired with \(Brand.identityName).")
+        #expect(refusal(request(["issuer": "https://other.example.com"]), paired: paired) == "\(Brand.name) is paired with a different \(Brand.identityName) server.")
+        #expect(refusal(request(["issuer": "https://id.example.com/sub"]), paired: paired) == "\(Brand.name) is paired with a different \(Brand.identityName) server.")
         // KyIdentity decides at /oauth/token: the flag saved at pairing goes stale on the devices page.
         var off = paired
         off.canSignOn = false

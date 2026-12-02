@@ -1,1 +1,1 @@
-KyAuth
+Krotri Auth

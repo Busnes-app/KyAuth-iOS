@@ -19,7 +19,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Demo mode").sectionHeaderStyle()
                     } footer: {
-                        Text("Codes and sign-in requests here are simulated and kept in memory: none are saved or sent anywhere. Exit the demo to pair with KyIdentity.").sectionFooterStyle()
+                        Text("Codes and sign-in requests here are simulated and kept in memory: none are saved or sent anywhere. Exit the demo to pair with \(Brand.identityName).").sectionFooterStyle()
                     }
                 } else {
                     kyIdentitySection
@@ -40,7 +40,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Sign-in requests").sectionHeaderStyle()
                     } footer: {
-                        Text("KyIdentity sends sign-in requests to this device through Apple Push.").sectionFooterStyle()
+                        Text("\(Brand.identityName) sends sign-in requests to this device through Apple Push.").sectionFooterStyle()
                     }
                 }
                 if !model.isDemo {
@@ -59,7 +59,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Security").sectionHeaderStyle()
                     } footer: {
-                        Text("KyAuth locks when you leave it, and after the auto-lock time in the app. A PIN is asked after \(UserPresence.biometryName). Five wrong PINs erase KyAuth's data on this device.").sectionFooterStyle()
+                        Text("\(Brand.name) locks when you leave it, and after the auto-lock time in the app. A PIN is asked after \(UserPresence.biometryName). Five wrong PINs erase \(Brand.name)'s data on this device.").sectionFooterStyle()
                     }
                 }
                 Section {
@@ -105,15 +105,15 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .sheet(isPresented: $showPairing) { PairingView().privacyCovered() }
             .sheet(isPresented: $showPinSetup) { PinSetupView().privacyCovered() }
-            .confirmationDialog("Unpair from KyIdentity?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+            .confirmationDialog("Unpair from \(Brand.identityName)?", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) { model.unpair() }
             } message: {
-                Text("This device will stop receiving sign-in requests and its device key is deleted. Remove the device on the KyIdentity devices page too.")
+                Text("This device will stop receiving sign-in requests and its device key is deleted. Remove the device on the \(Brand.identityName) devices page too.")
             }
-            .confirmationDialog("Erase all KyAuth data?", isPresented: $confirmErase, titleVisibility: .visible) {
+            .confirmationDialog("Erase all \(Brand.name) data?", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("Erase All Data", role: .destructive) { model.eraseAllData() }
             } message: {
-                Text("Every code, the KyIdentity pairing and the PIN are deleted from this device. This cannot be undone.")
+                Text("Every code, the \(Brand.identityName) pairing and the PIN are deleted from this device. This cannot be undone.")
             }
             .task { notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
         }
@@ -134,14 +134,14 @@ struct SettingsView: View {
                 Button { showPairing = true } label: { SettingsRowLabel("Pair again", trailing: .chevron) }
                 Button("Unpair", role: .destructive) { confirmUnpair = true }
             } else {
-                Button { showPairing = true } label: { SettingsRowLabel("Pair with KyIdentity", trailing: .chevron) }
+                Button { showPairing = true } label: { SettingsRowLabel("Pair with \(Brand.identityName)", trailing: .chevron) }
             }
         } header: {
-            Text("KyIdentity").sectionHeaderStyle()
+            Text(Brand.identityName).sectionHeaderStyle()
         } footer: {
             Group {
                 if model.account?.canSignOn == false {
-                    Text("To let suite apps such as KyPost sign in through this device, turn on sign-in for this device on the KyIdentity devices page, then sign in from the app again.")
+                    Text("To let suite apps such as \(Brand.mailName) sign in through this device, turn on sign-in for this device on the \(Brand.identityName) devices page, then sign in from the app again.")
                 }
             }
             .sectionFooterStyle()
@@ -274,7 +274,7 @@ struct PinSetupView: View {
                     .sectionFooterStyle()
                 }
             }
-            .navigationTitle("KyAuth PIN")
+            .navigationTitle("\(Brand.name) PIN")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -25,7 +25,7 @@ struct PairingView: View {
                     Section {
                         Button("Pair with \(URL(string: scanned.serverUrl)?.host() ?? scanned.serverUrl)") { run(scanned) }
                     } footer: {
-                        Text("A KyIdentity pairing code was scanned. It is valid for 90 seconds.").sectionFooterStyle()
+                        Text("A \(Brand.identityName) pairing code was scanned. It is valid for 90 seconds.").sectionFooterStyle()
                     }
                 } else {
                     entryOptions
@@ -33,7 +33,7 @@ struct PairingView: View {
                 Section {
                     TextField("Device name", text: draft.deviceName, prompt: Text("Device name").placeholderStyle())
                 } footer: {
-                    Text("Shown on the KyIdentity devices page.").sectionFooterStyle()
+                    Text("Shown on the \(Brand.identityName) devices page.").sectionFooterStyle()
                 }
                 if let error {
                     Section { StatusLabel(error, .danger) }
@@ -41,7 +41,7 @@ struct PairingView: View {
             }
             .disabled(working)
             .overlay { if working { ProgressView("Pairing…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
-            .navigationTitle(model.isPaired ? "Pair Again" : "Pair with KyIdentity")
+            .navigationTitle(model.isPaired ? "Pair Again" : "Pair with \(Brand.identityName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -79,7 +79,7 @@ struct PairingView: View {
             Button("Scan Pairing QR Code", systemImage: "qrcode.viewfinder") { scanning = true }
             Button("Paste Pairing Link", systemImage: "doc.on.clipboard") { pasteLink() }
         } footer: {
-            Text("Open the KyIdentity devices page and add a device. The code is valid for 90 seconds.").sectionFooterStyle()
+            Text("Open the \(Brand.identityName) devices page and add a device. The code is valid for 90 seconds.").sectionFooterStyle()
         }
         Section {
             TextField("Server (https://…)", text: draft.serverUrl, prompt: Text("Server (https://…)").placeholderStyle())
@@ -134,7 +134,7 @@ struct PairingView: View {
         let deviceName = draft.wrappedValue.deviceName.trimmedNonBlank ?? UIDevice.current.model
         Task {
             guard (try? await model.pair(pairing, deviceName: deviceName)) != nil else { return }
-            model.notice = "Paired with KyIdentity"
+            model.notice = "Paired with \(Brand.identityName)"
             dismiss()
         }
     }
@@ -174,7 +174,7 @@ struct SignOnSheet: View {
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.themeBackground)
-            .navigationTitle("Sign in with KyIdentity")
+            .navigationTitle("Sign in with \(Brand.identityName)")
             .navigationBarTitleDisplayMode(.inline)
         }
         .interactiveDismissDisabled()
@@ -184,7 +184,7 @@ struct SignOnSheet: View {
     private var message: String {
         let relay = request.origin.replacingOccurrences(of: "https://", with: "")
         let user = model.account?.username ?? model.account?.userId ?? "your account"
-        let identity = URL(string: model.account?.serverUrl ?? "")?.host() ?? "KyIdentity"
+        let identity = URL(string: model.account?.serverUrl ?? "")?.host() ?? Brand.identityName
         return "\(request.consumer.name) at \(relay) wants to sign in as \(user) at \(identity)."
     }
 }

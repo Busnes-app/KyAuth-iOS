@@ -114,7 +114,7 @@ struct VaultView: View {
                     do { try model.deleteEntry(entry) } catch { model.notice = error.localizedDescription }
                 }
             } message: { _ in
-                Text("KyAuth keeps no backup. You will need a new setup code from the service to add it again.")
+                Text("\(Brand.name) keeps no backup. You will need a new setup code from the service to add it again.")
             }
         }
     }
@@ -168,7 +168,7 @@ struct ReconnectBanner: View {
             Label("Sign-in requests paused", systemImage: "bell.slash")
                 .font(AppFont.ui(.headline, weight: .semibold))
                 .foregroundStyle(.themeWarning)
-            Text("Apple gave KyAuth a new push address. Reconnect so KyIdentity can reach this device.")
+            Text("Apple gave \(Brand.name) a new push address. Reconnect so \(Brand.identityName) can reach this device.")
                 .font(AppFont.ui(.subheadline))
                 .foregroundStyle(.secondary)
             Button("Reconnect") { Task { await model.reconnectPush() } }

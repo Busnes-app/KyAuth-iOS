@@ -9,7 +9,7 @@ enum UserPresenceError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .cancelled: "Authentication was cancelled."
-        case .noPasscode: "KyAuth needs a device passcode. Set one in Settings, then try again."
+        case .noPasscode: "\(Brand.name) needs a device passcode. Set one in Settings, then try again."
         case .failed(let message): message
         }
     }

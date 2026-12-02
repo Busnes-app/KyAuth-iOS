@@ -10,7 +10,7 @@ enum TrustedConsumers {
     }
 
     static let all: [String: Consumer] = [
-        "org.kysecurity.mail": Consumer(name: "KyPost", returnScheme: "kypost"),
+        "org.kysecurity.mail": Consumer(name: Brand.mailName, returnScheme: "kypost"),
     ]
 }
 
@@ -105,11 +105,11 @@ struct SignOnHandoff {
             throw SignOnRefusal.refused("The app sent an invalid sign-in request.", consumer)
         }
         guard let paired, let userId = paired.userId, !userId.isBlank else {
-            throw SignOnRefusal.refused("KyAuth is not paired with KyIdentity.", consumer)
+            throw SignOnRefusal.refused("\(Brand.name) is not paired with \(Brand.identityName).", consumer)
         }
         let issuer = json["issuer"] as? String ?? ""
         guard sameIssuer(issuer, paired.serverUrl) else {
-            throw SignOnRefusal.refused("KyAuth is paired with a different KyIdentity server.", consumer)
+            throw SignOnRefusal.refused("\(Brand.name) is paired with a different \(Brand.identityName) server.", consumer)
         }
         return SignOnRequest(nonce: nonce, consumer: consumer, clientId: clientId, origin: origin, cnf: cnf, issuer: issuer,
                              createdAt: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000))

@@ -73,7 +73,7 @@ struct PairingFormTests {
         let pairing = try QrPairing(serverUrl: "https://id.example.com", pinCode: "123456", userId: "u-1")
         let first = Task { try await model.pair(pairing, deviceName: "Test") }
         while !model.isPairing { await Task.yield() }
-        await #expect(throws: PairingError.invalid("KyAuth is already pairing. Wait for it to finish.")) {
+        await #expect(throws: PairingError.invalid("\(Brand.name) is already pairing. Wait for it to finish.")) {
             try await model.pair(pairing, deviceName: "Test")
         }
         first.cancel()

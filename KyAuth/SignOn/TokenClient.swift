@@ -27,7 +27,7 @@ struct TokenClient {
             )
             return Self.parse(status: response.status, json: response.json)
         } catch {
-            return .failure("Could not reach KyIdentity. Check the connection and try again.")
+            return .failure("Could not reach \(Brand.identityName). Check the connection and try again.")
         }
     }
 
@@ -43,19 +43,19 @@ struct TokenClient {
     }
 
     static func parse(status: Int, json: [String: Any]) -> TokenResult {
-        if status == 429 { return .failure("KyIdentity is busy. Try again in a minute.") }
+        if status == 429 { return .failure("\(Brand.identityName) is busy. Try again in a minute.") }
         guard (200..<300).contains(status) else {
             switch json["error_description"] as? String {
             case "device_signon_disabled":
-                return .failure("Sign-in from this device is turned off. Turn it on for this device on the KyIdentity devices page, then try again.")
+                return .failure("Sign-in from this device is turned off. Turn it on for this device on the \(Brand.identityName) devices page, then try again.")
             case "signon_not_permitted":
                 return .failure("This account cannot sign in to apps from this device right now. Use web sign-in.")
             default:
-                return .failure("KyIdentity refused the sign-in (\(status)).")
+                return .failure("\(Brand.identityName) refused the sign-in (\(status)).")
             }
         }
         guard let idToken = (json["id_token"] as? String)?.trimmedNonBlank else {
-            return .failure("KyIdentity returned no identity token.")
+            return .failure("\(Brand.identityName) returned no identity token.")
         }
         return .success(idToken: idToken)
     }
