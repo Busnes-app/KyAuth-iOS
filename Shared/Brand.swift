@@ -2,9 +2,9 @@
 /// Product names users see. Compiled into the app and the push extension.
 enum Brand {
     /// This app.
-    static let name = "Zentri.me Auth"
+    static let name = "Krotri Auth"
     /// The sign-in server KyAuth pairs with (KyIdentity).
-    static let identityName = "Zentri.me Account"
+    static let identityName = "Krotri Account"
     /// The suite mail app (KyPost), a sign-on consumer.
-    static let mailName = "Zentri.me Mail"
+    static let mailName = "Krotri Mail"
 }

@@ -57,7 +57,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   them on the server. A pairing with keys refuses plaintext pushes; only a pairing made before keys
   existed reads plaintext. Unpair, re-pair and erase delete the keys. Vectors: `PushCryptoTests`.
 - The extension rebuilds every alert from fixed text ("Sign-in request" or "Confirm a sensitive action",
-  "Open Zentri.me Auth to review.", from `Brand.name`), never payload text or the username. It opens the payload only to choose
+  "Open Krotri Auth to review.", from `Brand.name`), never payload text or the username. It opens the payload only to choose
   the title; the app opens it again in `handlePush`, so nothing the extension writes is trusted.
 - App Attest grading: `docs/specs/2026-10-11-ios-app-attest.md`. Sign-on handoff:
   `docs/specs/2026-10-11-ios-signon-handoff.md`. Change either only together with its counterpart

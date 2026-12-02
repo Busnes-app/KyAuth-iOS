@@ -3,8 +3,8 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15922/badge)](https://www.bestpractices.dev/projects/15922)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Busnes-app/KyAuth-iOS/badge)](https://scorecard.dev/viewer/?uri=github.com/Busnes-app/KyAuth-iOS)
 
-KyAuth, shown to users as **Zentri.me Auth** (**Auth** under the icon), is a native
-authenticator for iPhone and iPad. Generate local TOTP codes, approve KyIdentity (Zentri.me
+KyAuth, shown to users as **Krotri Auth** (**Auth** under the icon), is a native
+authenticator for iPhone and iPad. Generate local TOTP codes, approve KyIdentity (Krotri
 Account) push MFA requests with number matching, and sign in to supported suite apps
 through the KyAuth handoff. It is the iOS counterpart of
 [KyAuth for Android](https://github.com/Busnes-app/KyAuth-android). The repository, project,

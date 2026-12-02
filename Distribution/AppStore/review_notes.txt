@@ -1,4 +1,4 @@
-Zentri.me Auth (formerly KyAuth) is the authenticator app for Zentri.me Account, an organization's own sign-in server, hosted for it or installed and run by itself. There is no shared Zentri.me Auth service and no Zentri.me Auth account, so we cannot give you a username and password. Instead, the app has a built-in demo of the sign-in request flow that runs without a server.
+Krotri Auth (formerly KyAuth) is the authenticator app for Krotri Account, an organization's own sign-in server, hosted for it or installed and run by itself. There is no shared Krotri Auth service and no Krotri Auth account, so we cannot give you a username and password. Instead, the app has a built-in demo of the sign-in request flow that runs without a server.
 
 SIGN-IN CODES (NO SERVER NEEDED)
 1. On the lock screen, tap "Unlock with Face ID" (the device needs a passcode).
@@ -9,7 +9,7 @@ Any service's two-factor setup QR code works the same way.
 HOW TO OPEN THE DEMO
 1. Install the app fresh. Don't pair it with anything.
 2. On the lock screen, tap "Try Demo" (under "Unlock with Face ID"). While the Codes screen is empty, "Explore the Demo" opens it too.
-   The demo is offered only on a device that isn't paired with Zentri.me Account. It needs no Face ID and no passcode.
+   The demo is offered only on a device that isn't paired with Krotri Account. It needs no Face ID and no passcode.
 3. Three example codes appear: Example Mail, Example Cloud and Example Bank. You can copy, search, edit, delete and add codes. Nothing is saved.
 
 PRACTICE A SIGN-IN REQUEST
@@ -22,9 +22,9 @@ PRACTICE A SIGN-IN REQUEST
 GOOD TO KNOW
 - The demo ends whenever the app locks: when you leave the app, after the auto-lock time, or when you tap Lock or Settings > Exit demo. Tap Try Demo again to go back in.
 - In the demo, Settings hides the PIN, auto-lock, pairing and erase options. They are available outside the demo.
-- If you set a PIN outside the demo, note that five wrong PINs erase all of Zentri.me Auth's data on the device, by design.
-- Pairing with Zentri.me Account (Settings > Pair with Zentri.me Account, or scanning a pairing QR code) and signing in to other apps from the same developer need an organization's Zentri.me Account server, so they can't be completed during review. The demo shows the sign-in request they lead to.
-- Notifications: Zentri.me Auth asks for notification permission only after it is paired, because sign-in requests arrive as push notifications. The demo shows requests inside the app instead, so you won't see a notification prompt or banner.
-- Zentri.me Auth has no accounts, ads, analytics or tracking. Codes stay encrypted on the device and are never backed up or synced.
+- If you set a PIN outside the demo, note that five wrong PINs erase all of Krotri Auth's data on the device, by design.
+- Pairing with Krotri Account (Settings > Pair with Krotri Account, or scanning a pairing QR code) and signing in to other apps from the same developer need an organization's Krotri Account server, so they can't be completed during review. The demo shows the sign-in request they lead to.
+- Notifications: Krotri Auth asks for notification permission only after it is paired, because sign-in requests arrive as push notifications. The demo shows requests inside the app instead, so you won't see a notification prompt or banner.
+- Krotri Auth has no accounts, ads, analytics or tracking. Codes stay encrypted on the device and are never backed up or synced.
 
 Contact: privacy@busnes.app

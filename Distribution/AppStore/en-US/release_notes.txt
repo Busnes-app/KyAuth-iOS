@@ -1,4 +1,4 @@
-KyAuth is now Zentri.me Auth, shown as Auth on the Home Screen. Your codes, pairing and settings are unchanged.
+KyAuth is now Krotri Auth, shown as Auth on the Home Screen. Your codes, pairing and settings are unchanged.
 
 This update supports KyIdentity's latest secure pairing and app sign-in:
 
