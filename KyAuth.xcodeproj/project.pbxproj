@@ -53,6 +53,7 @@
 		A1000000000000000000C002 /* KyAuthTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KyAuthTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000C003 /* KyAuthUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KyAuthUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000C004 /* KyAuthPush.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KyAuthPush.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000C005 /* Brand.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Brand/Brand.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -142,6 +143,7 @@
 		A1000000000000000000A002 = {
 			isa = PBXGroup;
 			children = (
+				A1000000000000000000C005 /* Brand.xcconfig */,
 				A1000000000000000000D001 /* KyAuth */,
 				A1000000000000000000D005 /* Shared */,
 				A1000000000000000000D004 /* KyAuthPush */,
@@ -390,6 +392,7 @@
 /* Begin XCBuildConfiguration section */
 		A10000000000000000002001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1000000000000000000C005 /* Brand.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -422,6 +425,7 @@
 		};
 		A10000000000000000002002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1000000000000000000C005 /* Brand.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -456,11 +460,11 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KyAuth/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = KyAuth;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(KY_LAUNCHER_LABEL)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KyAuth scans KyIdentity pairing codes and authenticator setup codes.";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "KyAuth uses Face ID to unlock your codes and to approve sign-in requests.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "$(KY_BRAND_NAME) scans $(KY_IDENTITY_NAME) pairing codes and authenticator setup codes.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "$(KY_BRAND_NAME) uses Face ID to unlock your codes and to approve sign-in requests.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -493,11 +497,11 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KyAuth/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = KyAuth;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(KY_LAUNCHER_LABEL)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KyAuth scans KyIdentity pairing codes and authenticator setup codes.";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "KyAuth uses Face ID to unlock your codes and to approve sign-in requests.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "$(KY_BRAND_NAME) scans $(KY_IDENTITY_NAME) pairing codes and authenticator setup codes.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "$(KY_BRAND_NAME) uses Face ID to unlock your codes and to approve sign-in requests.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -597,7 +601,7 @@
 				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KyAuthPush/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = KyAuthPush;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(KY_BRAND_NAME)";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -622,7 +626,7 @@
 				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KyAuthPush/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = KyAuthPush;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(KY_BRAND_NAME)";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

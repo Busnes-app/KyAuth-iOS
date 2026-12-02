@@ -95,7 +95,7 @@ enum PushPayload {
     }
 
     /// Fixed alert text. Nothing from the payload is ever shown, not even the username.
-    static let alertBody = "Open KyAuth to review."
+    static let alertBody = "Open \(Brand.name) to review."
 
     static func alertTitle(purpose: String?) -> String {
         purpose == "step_up" ? "Confirm a sensitive action" : "Sign-in request"

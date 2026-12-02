@@ -10,7 +10,7 @@ Approve only a sign-in you initiated. Enter the two digits displayed by that bro
 
 ## Suite sign-on
 
-Supported iOS suite apps request sign-on through KyAuth's shared App Group handoff. Finish the current request before starting another. This integration requires matching application capabilities; installing two arbitrary source builds does not establish it.
+Supported iOS suite apps request sign-on through Zentri.me Auth's shared App Group handoff. Finish the current request before starting another. This integration requires matching application capabilities; installing two arbitrary source builds does not establish it.
 
 ## Protect access
 

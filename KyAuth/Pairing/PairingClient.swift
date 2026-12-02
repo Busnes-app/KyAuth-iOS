@@ -81,7 +81,7 @@ struct PairingClient {
         attested: Bool
     ) throws -> PairedAccount {
         guard let deviceId = (response["deviceId"] as? String)?.trimmedNonBlank else {
-            throw PairingError.invalid("KyIdentity did not return a device ID")
+            throw PairingError.invalid("\(Brand.identityName) did not return a device ID")
         }
         let device = response["device"] as? [String: Any]
         let reported = device?["attestedLevel"] as? String

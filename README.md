@@ -3,10 +3,13 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15922/badge)](https://www.bestpractices.dev/projects/15922)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Busnes-app/KyAuth-iOS/badge)](https://scorecard.dev/viewer/?uri=github.com/Busnes-app/KyAuth-iOS)
 
-KyAuth is a native authenticator for iPhone and iPad. Generate local TOTP codes, approve
-KyIdentity push MFA requests with number matching, and sign in to supported suite apps
+KyAuth, shown to users as **Zentri.me Auth** (**Auth** under the icon), is a native
+authenticator for iPhone and iPad. Generate local TOTP codes, approve KyIdentity (Zentri.me
+Account) push MFA requests with number matching, and sign in to supported suite apps
 through the KyAuth handoff. It is the iOS counterpart of
-[KyAuth for Android](https://github.com/Busnes-app/KyAuth-android).
+[KyAuth for Android](https://github.com/Busnes-app/KyAuth-android). The repository, project,
+targets and identifiers keep the KyAuth name; the names users see come from
+`Brand/brand-build.json` (see [Brand names](#brand-names)).
 
 ## What it can do
 
@@ -94,6 +97,23 @@ and portable TOTP import/generation/legacy-record tests in Docker against swift-
 vault/Keychain integration or SwiftUI. `scripts/capture-screenshots.sh` uses demo
 fixtures and is a capture workflow,
 not evidence of live push or security qualification. Design contracts are in `docs/specs/`.
+
+## Brand names
+
+The names users see (the app, the push extension, permission prompts, in-app text and the
+App Store name) come from ky-ui's generated build input, vendored as `Brand/brand-build.json`.
+To change them, change ky-ui `src/brand.json`, then:
+
+```sh
+node <ky-ui>/scripts/brand.mjs > Brand/brand-build.json   # Node 26
+python3 -I scripts/brand.py                               # writes Brand/Brand.xcconfig,
+                                                          # Shared/Brand.swift, en-US/name.txt
+```
+
+CI runs `python3 -I scripts/brand.py --check`. `Brand.xcconfig` is the project-level base
+configuration, so `$(KY_BRAND_NAME)`, `$(KY_LAUNCHER_LABEL)` and `$(KY_IDENTITY_NAME)` reach
+every target's Info.plist. Bundle IDs, the App Group, Keychain names, `PRODUCT_NAME` and the
+`kyauth://` scheme are identities and never follow the brand.
 
 ## Documentation and contributing
 

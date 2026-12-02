@@ -1,6 +1,6 @@
-# KyAuth for iOS manual
+# Zentri.me Auth for iOS manual
 
-The KyIdentity authenticator for iPhone and iPad: TOTP codes, Apple Push MFA and sign-on for supported suite apps. Requires iOS 17 or later and a device passcode. There is no passkey provider or UnifiedPush transport.
+The Zentri.me Account authenticator for iPhone and iPad: TOTP codes, Apple Push MFA and sign-on for supported suite apps. Requires iOS 17 or later and a device passcode. There is no passkey provider or UnifiedPush transport.
 
 Start with [Getting started](getting-started.md), then [Everyday tasks](using.md).
 Use [Troubleshooting](troubleshooting.md) when something fails. [Reference](reference.md)

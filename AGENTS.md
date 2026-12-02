@@ -268,11 +268,16 @@ When the user requests a durable behavior change, record it here or in the relev
   tested; it never becomes a general claim about Apple TLS, and the fixture and
   its host calibration stay in the suite.
 
+- The `brand` job in `tests.yml` runs `python3 -I scripts/brand.py --check`: the
+  generated `Brand/Brand.xcconfig`, `Shared/Brand.swift` and App Store `name.txt` must match
+  the vendored ky-ui `Brand/brand-build.json`. `KyAuthTests/BrandTests` checks the built app's
+  Info.plist names and `Brand` against the same file.
+
 - `.github/workflows/fuzz.yml` runs `Fuzz/`, a Linux-only SwiftPM libFuzzer
   harness for `ScannedCode.parse` (QR setup and pairing codes), for 60 s on
   pushes and pull requests to `master`, in a digest-pinned `swift` image (Xcode
   ships no libFuzzer for Swift). It compiles `QrPairing.swift`,
-  `PairingEndpoint.swift` and `TotpEntry.swift` through symlinks, so those
+  `PairingEndpoint.swift`, `TotpEntry.swift` and `Shared/Brand.swift` through symlinks, so those
   files must stay buildable with Foundation and CryptoKit only; on Linux the
   package's `CryptoKit` module re-exports swift-crypto, pinned in
   `Fuzz/Package.resolved`. Release configuration, so HTTPS only. Locally, in

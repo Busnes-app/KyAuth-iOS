@@ -63,7 +63,7 @@ struct PinUnlockView: View {
                         .focused($focused)
                         .onSubmit(submit)
                 } header: {
-                    Text("Enter your KyAuth PIN").sectionHeaderStyle()
+                    Text("Enter your \(Brand.name) PIN").sectionHeaderStyle()
                 } footer: {
                     if let error { StatusLabel(error, .danger).sectionFooterStyle() }
                 }
@@ -72,7 +72,7 @@ struct PinUnlockView: View {
                         .disabled(pin.count < PinPolicy.minLength)
                 }
             }
-            .navigationTitle("KyAuth")
+            .navigationTitle(Brand.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { model.lock() }

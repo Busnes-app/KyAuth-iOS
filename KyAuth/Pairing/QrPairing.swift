@@ -126,7 +126,7 @@ enum ScannedCode {
         } catch where looksLikePairing(value) {
             throw error // an expired or unsafe pairing code says so
         } catch {
-            throw TotpError.invalid("This is not an authenticator or KyIdentity pairing QR code")
+            throw TotpError.invalid("This is not an authenticator or \(Brand.identityName) pairing QR code")
         }
     }
 

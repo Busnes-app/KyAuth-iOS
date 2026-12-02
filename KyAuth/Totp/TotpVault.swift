@@ -9,7 +9,7 @@ enum VaultError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .corrupt: "The TOTP vault could not be opened."
-        case .keyMissing: "The TOTP vault key is gone, usually because the device passcode was removed. Erase KyAuth's data to start again."
+        case .keyMissing: "The TOTP vault key is gone, usually because the device passcode was removed. Erase \(Brand.name)'s data to start again."
         }
     }
 }

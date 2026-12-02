@@ -13,6 +13,7 @@ sed 's/^import CryptoKit$/import Crypto/' "$repo/Shared/PushCrypto.swift" > "$wo
 sed 's/^import CryptoKit$/import Crypto/' "$repo/KyAuth/Totp/TotpEntry.swift" > "$work/Sources/KyAuth/TotpEntry.swift"
 cp "$repo/KyAuthTests/TotpTests.swift" "$work/Tests/KyAuthTests/"
 cp "$repo/KyAuth/Mfa/MfaChallenge.swift" "$work/Sources/KyAuth/"
+cp "$repo/Shared/Brand.swift" "$work/Sources/KyAuth/"
 cp "$repo/KyAuthTests/PushCryptoTests.swift" "$work/Tests/KyAuthTests/"
 cat > "$work/Sources/KyAuth/Stubs.swift" <<'SWIFT'
 // Stand-ins for app types MfaChallenge.swift touches; nothing here is under test.

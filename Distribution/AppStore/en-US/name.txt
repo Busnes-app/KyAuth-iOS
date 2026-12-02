@@ -1,1 +1,1 @@
-KyAuth
+Zentri.me Auth

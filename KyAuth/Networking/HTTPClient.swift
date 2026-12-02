@@ -29,7 +29,7 @@ struct HTTPResponse: Sendable {
 enum HTTPError: LocalizedError {
     case unreachable
 
-    var errorDescription: String? { "Could not reach KyIdentity. Check the connection and try again." }
+    var errorDescription: String? { "Could not reach \(Brand.identityName). Check the connection and try again." }
 }
 
 final class HTTPClient: Sendable {

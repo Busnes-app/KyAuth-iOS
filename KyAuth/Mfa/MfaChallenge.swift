@@ -69,10 +69,10 @@ enum MfaPushParser {
     /// number: the phone never holds the answer, the user types the number the browser shows.
     static func parse(_ data: [AnyHashable: Any], paired: PairedAccount?, now: Date = Date()) throws -> MfaChallenge {
         guard let paired, !paired.serverUrl.isBlank, !paired.deviceId.isBlank else {
-            throw PairingError.invalid("KyAuth is not paired with a server")
+            throw PairingError.invalid("\(Brand.name) is not paired with a server")
         }
         guard let userId = paired.userId, !userId.isBlank else {
-            throw PairingError.invalid("This pairing has no account; pair KyAuth again")
+            throw PairingError.invalid("This pairing has no account; pair \(Brand.name) again")
         }
         func value(_ keys: String...) -> String? {
             keys.lazy.compactMap { (data[$0] as? String)?.trimmedNonBlank }.first

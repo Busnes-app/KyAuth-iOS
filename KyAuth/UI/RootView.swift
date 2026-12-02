@@ -39,10 +39,10 @@ struct RootView: View {
         ) { _ in
             Button("OK", role: .cancel) {}
         } message: { Text($0) }
-        .alert("KyAuth Was Erased", isPresented: $model.erasedAfterPins) {
+        .alert("\(Brand.name) Was Erased", isPresented: $model.erasedAfterPins) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("A wrong PIN was entered five times, so KyAuth erased its codes, pairing and PIN on this device.")
+            Text("A wrong PIN was entered five times, so \(Brand.name) erased its codes, pairing and PIN on this device.")
         }
         .overlay(alignment: .bottom) { Toast(message: $model.notice) }
         // Outermost, so the sheet and alerts above resolve theme colors and the suite face too.
@@ -102,7 +102,7 @@ struct BrandMark: View {
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
                 .accessibilityHidden(true)
-            Text("KyAuth")
+            Text(Brand.name)
                 .font(AppFont.ui(.largeTitle, weight: .bold))
         }
     }

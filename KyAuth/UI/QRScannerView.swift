@@ -25,7 +25,7 @@ struct QRScannerView: View {
             } description: {
                 Text(access == .authorized
                     ? "This device can't scan QR codes. Tap Cancel and enter the details by hand."
-                    : "Allow camera access for KyAuth in Settings, or tap Cancel and enter the details by hand.")
+                    : "Allow camera access for \(Brand.name) in Settings, or tap Cancel and enter the details by hand.")
             } actions: {
                 if access == .denied {
                     Button("Open Settings") {

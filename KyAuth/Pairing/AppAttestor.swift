@@ -50,9 +50,9 @@ enum AttestationReason {
     static func summary(level: String, reason: String) -> String {
         if level == "appattest" { return "Verified by App Attest" }
         switch reason {
-        case serverUnsupported: return "Not verified: this KyIdentity does not check iOS devices yet"
+        case serverUnsupported: return "Not verified: this \(Brand.identityName) server does not check iOS devices yet"
         case appAttestUnavailable: return "Not verified: App Attest is unavailable on this device"
-        case notAccepted: return "Not verified: KyIdentity did not accept this device's App Attest"
+        case notAccepted: return "Not verified: \(Brand.identityName) did not accept this device's App Attest"
         default: return "Not verified"
         }
     }

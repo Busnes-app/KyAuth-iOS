@@ -9,8 +9,8 @@ enum DeviceKeyError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "This device has no Secure Enclave, so KyAuth cannot pair it."
-        case .missing: "This phone's device key is missing. Pair KyAuth again."
+        case .unavailable: "This device has no Secure Enclave, so \(Brand.name) cannot pair it."
+        case .missing: "This phone's device key is missing. Pair \(Brand.name) again."
         }
     }
 }

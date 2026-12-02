@@ -158,7 +158,7 @@ struct AddByScanView: View {
                     do {
                         switch try ScannedCode.parse(value) {
                         case .account(let entry): scanned = entry
-                        case .pairing where model.isDemo: error = "Exit the demo to pair with KyIdentity."
+                        case .pairing where model.isDemo: error = "Exit the demo to pair with \(Brand.identityName)."
                         case .pairing(let code): pairing = code
                         }
                     } catch {

@@ -105,7 +105,7 @@ final class AppModel {
         guard lockState == .locked else { return }
         let generation = lockGeneration
         do {
-            let context = try await UserPresence.evaluate(reason: "Unlock your KyAuth codes")
+            let context = try await UserPresence.evaluate(reason: "Unlock your \(Brand.name) codes")
             guard generation == lockGeneration else { return context.invalidate() }
             // A missing vault key still unlocks, with saving disabled and the error shown, so Settings
             // and Erase all data stay reachable.
@@ -156,7 +156,7 @@ final class AppModel {
             matches = try PinStore.verify(pin, context: context)
         } catch {
             // A Keychain error says nothing about the PIN, so it is never counted towards the erase.
-            return "KyAuth could not check the PIN: \(error.localizedDescription) Try again."
+            return "\(Brand.name) could not check the PIN: \(error.localizedDescription) Try again."
         }
         if matches {
             PinStore.resetFailures()
@@ -174,7 +174,7 @@ final class AppModel {
         }
         let remaining = PinFailurePolicy.attemptsRemaining(failed)
         let wait = PinFailurePolicy.secondsUntilRetry(failed, now: now)
-        var message = "Wrong PIN. \(remaining) \(remaining == 1 ? "attempt" : "attempts") left before KyAuth erases its data."
+        var message = "Wrong PIN. \(remaining) \(remaining == 1 ? "attempt" : "attempts") left before \(Brand.name) erases its data."
         if wait > 0 { message += " Try again in \(wait) seconds." }
         return message
     }
@@ -309,7 +309,7 @@ final class AppModel {
     /// unpaired: its old key is already gone.
     func pair(_ pairing: QrPairing, deviceName: String) async throws {
         // A second pairing would replace the first one's keys, and its failure would delete them.
-        guard !isPairing else { throw PairingError.invalid("KyAuth is already pairing. Wait for it to finish.") }
+        guard !isPairing else { throw PairingError.invalid("\(Brand.name) is already pairing. Wait for it to finish.") }
         isPairing = true
         defer { isPairing = false }
         do {
@@ -327,7 +327,7 @@ final class AppModel {
         let generation = pairingGeneration
         func stillWanted() throws {
             guard generation == pairingGeneration else {
-                throw PairingError.invalid("Pairing stopped: KyAuth was unpaired or erased meanwhile.")
+                throw PairingError.invalid("Pairing stopped: \(Brand.name) was unpaired or erased meanwhile.")
             }
         }
         let pushToken = try await pushTokenForPairing()
@@ -439,7 +439,7 @@ final class AppModel {
             let message = try PushRefreshClient.message(
                 serverUrl: account.serverUrl, deviceId: account.deviceId, issuedAtMs: issuedAt, pushToken: token, keys: keys
             )
-            let signature = try await signWithDeviceKey(message, reason: "Reconnect KyAuth sign-in requests")
+            let signature = try await signWithDeviceKey(message, reason: "Reconnect \(Brand.name) sign-in requests")
             try await PushRefreshClient().refresh(
                 serverUrl: account.serverUrl, deviceId: account.deviceId,
                 pushToken: token, keys: keys, issuedAtMs: issuedAt, signature: signature.derRepresentation
@@ -488,7 +488,7 @@ final class AppModel {
             return
         }
         guard let userId = account.userId else {
-            notice = "This pairing has no account; pair KyAuth again."
+            notice = "This pairing has no account; pair \(Brand.name) again."
             return
         }
         do {
@@ -588,7 +588,7 @@ final class AppModel {
                 // One sign-in at a time. The newer request is answered, not dropped, and KyAuth stays
                 // put so the one in progress keeps its prompt; the consumer reads the answer when
                 // it is next active.
-                deliver(.error("KyAuth is finishing another sign-in. Try again."), nonce: request.nonce, consumer: request.consumer)
+                deliver(.error("\(Brand.name) is finishing another sign-in. Try again."), nonce: request.nonce, consumer: request.consumer)
             }
         } catch SignOnRefusal.refused(let message, let consumer) {
             finishSignOn(.error(message), nonce: nonce, consumer: consumer)
@@ -676,7 +676,7 @@ final class AppModel {
             if unsentResponses[nonce] == nil {
                 unsentResponses[nonce] = (response, consumer, Date())
             }
-            notice = "Could not hand the sign-in back to \(consumer.name). KyAuth will try again."
+            notice = "Could not hand the sign-in back to \(consumer.name). \(Brand.name) will try again."
             return false
         }
     }
