@@ -49,6 +49,11 @@ files = {
     "Distribution/AppStore/en-US/name.txt": values["storeTitle"],  # no newline, as App Store Connect takes it
 }
 
+# The build shows names only: no shared sentence (operatorLine etc.) may reach a generated file.
+strings = json.loads((root / "Brand/brand-build.json").read_text())["strings"].values()
+if any(line in text for line in strings for text in files.values()):
+    sys.exit("a brand-build.json string reached a generated file; this app shows names only")
+
 stale = [p for p, text in files.items() if not (root / p).exists() or (root / p).read_text() != text]
 if "--check" in sys.argv[1:]:
     if stale:
