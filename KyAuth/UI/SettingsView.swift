@@ -88,7 +88,7 @@ struct SettingsView: View {
                         SettingsRowLabel("Source code", trailing: .external)
                     }
                     NavigationLink("License") { LicenseView() }
-                    Link(destination: URL(string: "https://busnes.app/privacy.html")!) {
+                    Link(destination: URL(string: "https://krotri.com/privacy.html")!) {
                         SettingsRowLabel("Privacy policy", trailing: .external)
                     }
                 } header: {
