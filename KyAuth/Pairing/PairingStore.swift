@@ -77,14 +77,20 @@ enum PairingStore {
 
     /// This phone's identifier at `serverUrl`. KyIdentity upserts a re-pairing on (user,
     /// deviceIdentifier), so it survives re-pairing and unpairing; it differs per server, so servers
-    /// cannot link the phone by it.
+    /// cannot link the phone by it. A phone unpaired in the single-pairing layout has an identifier but
+    /// no record of its server: the first server paired takes it, once, so re-pairing there updates the
+    /// old device instead of adding a second.
     static func deviceIdentifier(for serverUrl: String) throws -> String {
         let origin = try MfaMessage.origin(serverUrl)
+        _ = try accounts() // A legacy pairing keeps its identifier for its own server.
         var identifiers = try identifiers()
         if let identifier = identifiers[origin] { return identifier }
-        let identifier = UUID().uuidString.lowercased()
+        let unclaimed = identifiers.isEmpty
+            ? try Keychain.get(legacyIdentifierKey).flatMap { String(data: $0, encoding: .utf8) } : nil
+        let identifier = unclaimed ?? UUID().uuidString.lowercased()
         identifiers[origin] = identifier
         try KeychainCodable.save(identifiers, identifiersKey)
+        Keychain.delete(legacyIdentifierKey)
         return identifier
     }
 

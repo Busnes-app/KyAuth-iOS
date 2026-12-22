@@ -84,7 +84,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - Several pairings, at most one per server origin (`PairingStore`, key `pairings`). Each owns its
   device key, push keys, pending request and registered token under `PairingItem.name(item, id)`; the
   first keeps the names of the single-pairing layout (id `default`), which migrates on first read.
-  The device identifier differs per server. A pairing, failed re-pair or unpair touches only its own
+  The device identifier differs per server. One left by an old unpair goes to the
+  first server paired. A pairing, failed re-pair or unpair touches only its own
   server. A Keychain read error throws; it never reads as "no pairings", so a write cannot drop one.
 - A push is opened with one pairing's keys and parsed against that same pairing. Requests are kept
   per pairing; another server's never replaces the card on screen unless its notification is tapped.

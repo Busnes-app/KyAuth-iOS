@@ -85,6 +85,25 @@ struct MultiServerKeychainTests {
         #expect(try PairingStore.deviceIdentifier(for: "https://id.krotri.app") == other)
     }
 
+    @Test func anIdentifierLeftByAnOldUnpairGoesToTheFirstServerOnly() throws {
+        defer { Self.clean() }
+        try Keychain.set(Data("install-1".utf8), for: "installation-id")
+        #expect(try PairingStore.accounts().isEmpty)
+        #expect(try PairingStore.deviceIdentifier(for: "https://id.example.com") == "install-1")
+        #expect(!Keychain.exists("installation-id"))
+        #expect(try PairingStore.deviceIdentifier(for: "https://id.krotri.app") != "install-1")
+        #expect(try PairingStore.deviceIdentifier(for: "https://id.example.com") == "install-1")
+    }
+
+    /// The identifier is asked for before anything has read the list.
+    @Test func anUnmigratedPairingKeepsItsIdentifierFromAnotherServer() throws {
+        defer { Self.clean() }
+        try KeychainCodable.save(account("https://id.example.com"), "pairing")
+        try Keychain.set(Data("install-1".utf8), for: "installation-id")
+        #expect(try PairingStore.deviceIdentifier(for: "https://id.krotri.app") != "install-1")
+        #expect(try PairingStore.deviceIdentifier(for: "https://id.example.com") == "install-1")
+    }
+
     @Test func unpairingDeletesOnlyItsOwnKey() throws {
         defer { Self.clean() }
         let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
