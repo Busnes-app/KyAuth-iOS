@@ -23,7 +23,7 @@ GOOD TO KNOW
 - The demo ends whenever the app locks: when you leave the app, after the auto-lock time, or when you tap Lock or Settings > Exit demo. Tap Try Demo again to go back in.
 - In the demo, Settings hides the PIN, auto-lock, pairing and erase options. They are available outside the demo.
 - If you set a PIN outside the demo, note that five wrong PINs erase all of Krotri Auth's data on the device, by design.
-- Pairing with Krotri Account (Settings > Pair with Krotri Account, or scanning a pairing QR code) and signing in to other apps from the same developer need an organization's Krotri Account server, so they can't be completed during review. The demo shows the sign-in request they lead to.
+- Pairing with Krotri Account (Settings > Pair with Krotri Account, or scanning a pairing QR code) and signing in to other apps from the same developer need a Krotri Account. If a review code starting with KR- is supplied with this submission, enter it under Settings > Pair with Krotri Account > Pairing PIN or code (leave User ID empty) to pair with our isolated review server. Without one, the demo shows the sign-in request that pairing leads to.
 - Notifications: Krotri Auth asks for notification permission only after it is paired, because sign-in requests arrive as push notifications. The demo shows requests inside the app instead, so you won't see a notification prompt or banner.
 - Krotri Auth has no accounts, ads, analytics or tracking. Codes stay encrypted on the device and are never backed up or synced.
 

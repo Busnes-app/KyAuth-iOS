@@ -8,6 +8,10 @@ Use the **Codes** tab to add an account from its setup QR code, link, or secret,
 
 Approve only a sign-in you initiated. Enter the two digits displayed by that browser and authenticate on the phone. Push approvals can work while the TOTP vault is locked; they use the device key separately.
 
+## More than one server
+
+In **Settings**, tap **Add server** to pair another sign-in server. Each has its own section, device key and sign-in requests, and the request card names the server that asked. **Unpair** and **Pair again** affect only that server.
+
 ## Suite sign-on
 
 Supported iOS suite apps request sign-on through Krotri Auth's shared App Group handoff. Finish the current request before starting another. This integration requires matching application capabilities; installing two arbitrary source builds does not establish it.

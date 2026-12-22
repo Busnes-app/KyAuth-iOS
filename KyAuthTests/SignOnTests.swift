@@ -151,7 +151,7 @@ struct SignOnHandoffTests {
     }
 
     @Test func acceptsAWellFormedRequest() throws {
-        let accepted = try SignOnHandoff.validate(request(), nonce: nonce, paired: paired, now: now)
+        let accepted = try SignOnHandoff.validate(request(), nonce: nonce, paired: [paired], now: now)
         #expect(accepted.consumer.name == Brand.mailName)
         #expect(accepted.origin == "https://relay.example.com")
         #expect(accepted.cnf == nil)
@@ -160,7 +160,7 @@ struct SignOnHandoffTests {
 
     @Test func acceptsAProofKeyThumbprint() throws {
         let thumb = "Wnp4zKSg9CDZvGK7Zpw8J1njn3I9OuENy-DwgVoH7NQ"
-        let accepted = try SignOnHandoff.validate(request(["cnf": thumb]), nonce: nonce, paired: paired, now: now)
+        let accepted = try SignOnHandoff.validate(request(["cnf": thumb]), nonce: nonce, paired: [paired], now: now)
         #expect(accepted.cnf == thumb)
     }
 
@@ -183,7 +183,7 @@ struct SignOnHandoffTests {
         ]
         for value in bad {
             #expect(throws: refused) {
-                try SignOnHandoff.validate(request(["cnf": value]), nonce: nonce, paired: paired, now: now)
+                try SignOnHandoff.validate(request(["cnf": value]), nonce: nonce, paired: [paired], now: now)
             }
         }
     }
@@ -197,13 +197,13 @@ struct SignOnHandoffTests {
             request(["v": 2]),
             Data("not json".utf8),
         ] {
-            #expect(throws: SignOnRefusal.expired) { try SignOnHandoff.validate(bad, nonce: nonce, paired: paired, now: now) }
+            #expect(throws: SignOnRefusal.expired) { try SignOnHandoff.validate(bad, nonce: nonce, paired: [paired], now: now) }
         }
     }
 
     @Test func refusalsGoBackToTheConsumer() {
         let kypost = TrustedConsumers.all["org.kysecurity.mail"]!
-        func refusal(_ data: Data, paired: PairedAccount?) -> String? {
+        func refusal(_ data: Data, paired: [PairedAccount]) -> String? {
             do {
                 _ = try SignOnHandoff.validate(data, nonce: nonce, paired: paired, now: now)
                 return nil
@@ -214,16 +214,16 @@ struct SignOnHandoffTests {
                 return "unexpected \(error)"
             }
         }
-        #expect(refusal(request(["clientId": "a b"]), paired: paired) == "The app sent an invalid sign-in request.")
-        #expect(refusal(request(["origin": "https://relay.example.com/"]), paired: paired) == "The server address must use HTTPS.")
-        #expect(refusal(request(["origin": "http://relay.example.com"]), paired: paired) == "The server address must use HTTPS.")
-        #expect(refusal(request(), paired: nil) == "\(Brand.name) is not paired with \(Brand.identityName).")
-        #expect(refusal(request(["issuer": "https://other.example.com"]), paired: paired) == "\(Brand.name) is paired with a different \(Brand.identityName) server.")
-        #expect(refusal(request(["issuer": "https://id.example.com/sub"]), paired: paired) == "\(Brand.name) is paired with a different \(Brand.identityName) server.")
+        #expect(refusal(request(["clientId": "a b"]), paired: [paired]) == "The app sent an invalid sign-in request.")
+        #expect(refusal(request(["origin": "https://relay.example.com/"]), paired: [paired]) == "The server address must use HTTPS.")
+        #expect(refusal(request(["origin": "http://relay.example.com"]), paired: [paired]) == "The server address must use HTTPS.")
+        #expect(refusal(request(), paired: []) == "\(Brand.name) is not paired with \(Brand.identityName).")
+        #expect(refusal(request(["issuer": "https://other.example.com"]), paired: [paired]) == "\(Brand.name) is paired with a different \(Brand.identityName) server.")
+        #expect(refusal(request(["issuer": "https://id.example.com/sub"]), paired: [paired]) == "\(Brand.name) is paired with a different \(Brand.identityName) server.")
         // KyIdentity decides at /oauth/token: the flag saved at pairing goes stale on the devices page.
         var off = paired
         off.canSignOn = false
-        #expect(refusal(request(), paired: off) == nil)
+        #expect(refusal(request(), paired: [off]) == nil)
     }
 
     @Test func takeIsSingleUseAndResponsesAreWritten() throws {
@@ -232,9 +232,9 @@ struct SignOnHandoffTests {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("requests"), withIntermediateDirectories: true)
         let fresh = request(["createdAtMs": Int64(Date().timeIntervalSince1970 * 1000)])
         try fresh.write(to: root.appendingPathComponent("requests/\(nonce).json"))
-        _ = try handoff.take(nonce: nonce, paired: paired)
-        #expect(throws: SignOnRefusal.expired) { try handoff.take(nonce: nonce, paired: paired) }
-        #expect(throws: SignOnRefusal.expired) { try handoff.take(nonce: "../../etc", paired: paired) }
+        _ = try handoff.take(nonce: nonce, paired: [paired])
+        #expect(throws: SignOnRefusal.expired) { try handoff.take(nonce: nonce, paired: [paired]) }
+        #expect(throws: SignOnRefusal.expired) { try handoff.take(nonce: "../../etc", paired: [paired]) }
 
         try handoff.write(.ok(idToken: "tok"), nonce: nonce)
         let written = try JSONSerialization.jsonObject(
@@ -287,7 +287,7 @@ struct SignOnBusyTests {
     /// The replaced one's answer is kept for retry when it cannot be written.
     @Test func aRetryFromTheSameAppReplacesTheSignInAndAFailedAnswerIsKept() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(account: paired, makeHandoff: { SignOnHandoff(root: root) })
+        let model = AppModel(accounts: [paired], makeHandoff: { SignOnHandoff(root: root) })
         let a = nonce("A"), b = nonce("B")
         try writeRequest(a, root: root)
         try writeRequest(b, root: root)
@@ -317,7 +317,7 @@ struct SignOnBusyTests {
     /// A sheet left open after its consumer gave up must not answer every new sign-in "busy".
     @Test func aRequestItsConsumerAbandonedGivesWayToANewOne() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(account: paired, makeHandoff: { SignOnHandoff(root: root) })
+        let model = AppModel(accounts: [paired], makeHandoff: { SignOnHandoff(root: root) })
         let a = nonce("E"), b = nonce("F")
         // Read 100 s after it was written: the consumer's 180 s run from the writing.
         try writeRequest(a, root: root, createdAt: Date().addingTimeInterval(-100))
@@ -338,7 +338,7 @@ struct SignOnBusyTests {
     /// Signing in after the consumer gave up would mint a token nobody reads.
     @Test func signInAfterTheConsumerGaveUpAnswersExpired() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(account: paired, makeHandoff: { SignOnHandoff(root: root) })
+        let model = AppModel(accounts: [paired], makeHandoff: { SignOnHandoff(root: root) })
         let a = nonce("G")
         try writeRequest(a, root: root, createdAt: Date().addingTimeInterval(-100))
         model.handleOpenURL(URL(string: "kyauth://signon?nonce=\(a)")!)
@@ -356,7 +356,7 @@ struct SignOnBusyTests {
 
     @Test func unsentAnswersExpireWithTheConsumersWait() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AppModel(account: paired, makeHandoff: { SignOnHandoff(root: root) })
+        let model = AppModel(accounts: [paired], makeHandoff: { SignOnHandoff(root: root) })
         let a = nonce("C"), b = nonce("D")
         try writeRequest(a, root: root)
         try writeRequest(b, root: root)

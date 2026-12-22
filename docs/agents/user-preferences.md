@@ -40,4 +40,8 @@
 
 - KyAuth iOS (decided 2026-10-11): native iOS look (system tabs, Busnes orange accent by default; Appearance offers the six suite pairs of ky-ui 0.11.0 with System, Light or Dark (2026-10-31, replacing the 2026-10-12 Busnes-only choice), not the Android theme list), iPhone/iPad only, APNs as in KyPost-for-Mac's iOS target, no UnifiedPush, no passkey provider, AES-GCM vault instead of KDBX, the Android PIN wipe ladder kept. KyIdentity grades iOS pairings with App Attest (level `appattest`), and suite apps sign in through KyAuth by an App Group handoff instead of `AccountManager`; KyPost-for-Mac's iOS target is the first consumer. Contracts: `docs/specs/`.
 
+- Every Krotri-branded app uses Krotri's Heather theme by default and the Krotri icon family, on every platform (owner, 2026-12-22). This replaces the Busnes orange default and the Systems stamp icons in the notes above.
+
+- KyAuth iOS is one Krotri-branded app for Krotri Account and self-hosted servers, not separate apps as on Android (decided 2026-12-22).
+
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md

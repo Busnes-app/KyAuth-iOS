@@ -70,6 +70,21 @@ enum Keychain {
         return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 
+    /// The names of every item this process may see. Reads attributes only, so nothing prompts.
+    static func accounts() -> [String] {
+        var result: AnyObject?
+        let status = SecItemCopyMatching([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: false,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecUseAuthenticationContext as String: noInteraction(),
+        ] as CFDictionary, &result)
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+
     static func delete(_ account: String) {
         SecItemDelete(baseQuery(account) as CFDictionary)
     }
@@ -111,22 +126,38 @@ enum KeychainCodable {
     }
 }
 
-/// This pairing's push keys, in the one access group KyAuth shares with its notification service
+/// Keychain names of the items each pairing owns. The first pairing keeps the names used before KyAuth
+/// held several, so an update moves no keys.
+enum PairingItem {
+    static let legacyId = "default"
+
+    static func name(_ item: String, _ pairingId: String) -> String {
+        pairingId == legacyId ? item : "\(item)/\(pairingId)"
+    }
+}
+
+/// Each pairing's push keys, in the one access group KyAuth shares with its notification service
 /// extension. Every other item stays in KyAuth's own group.
 enum PushKeyStore {
     static let accessGroup = "group.org.kysecurity.authenticator.push"
-    private static let account = "push-keys"
+    private static let item = "push-keys"
 
     /// nil only for a pairing made without keys; a Keychain failure throws instead.
-    static func load() throws -> PushKeys? {
-        try Keychain.get(account).map(PushKeys.init(stored:))
+    static func load(_ pairingId: String) throws -> PushKeys? {
+        try Keychain.get(PairingItem.name(item, pairingId)).map(PushKeys.init(stored:))
     }
 
-    static func save(_ keys: PushKeys) throws {
-        try Keychain.set(keys.stored, for: account, accessGroup: accessGroup)
+    /// Every pairing's keys, for the extension: it cannot read which pairings exist.
+    static func all() -> [PushKeys] {
+        Keychain.accounts().filter { $0 == item || $0.hasPrefix(item + "/") }
+            .compactMap { try? Keychain.get($0).map(PushKeys.init(stored:)) }
     }
 
-    static func delete() {
-        Keychain.delete(account)
+    static func save(_ keys: PushKeys, _ pairingId: String) throws {
+        try Keychain.set(keys.stored, for: PairingItem.name(item, pairingId), accessGroup: accessGroup)
+    }
+
+    static func delete(_ pairingId: String) {
+        Keychain.delete(PairingItem.name(item, pairingId))
     }
 }

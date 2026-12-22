@@ -1,6 +1,6 @@
 import Foundation
 
-struct PairedAccount: Codable, Equatable {
+struct PairedAccount: Codable, Equatable, Identifiable {
     var serverUrl: String
     var deviceId: String
     var deviceName: String
@@ -11,32 +11,102 @@ struct PairedAccount: Codable, Equatable {
     var attestedLevel: String = "none"
     /// An `AttestationReason` value; empty when attested.
     var attestationReason: String = ""
-}
+    /// Names this pairing's Keychain items on this phone. Never sent to a server.
+    var id: String = PairingItem.legacyId
 
-/// The pairing record and this install's stable device identifier. KyIdentity upserts a
-/// re-pairing on (user, deviceIdentifier), so the identifier must survive re-pairing.
-enum PairingStore {
-    private static let accountKey = "pairing"
-    private static let installationKey = "installation-id"
-
-    static func deviceIdentifier() -> String {
-        if let data = try? Keychain.get(installationKey), let id = String(data: data, encoding: .utf8) {
-            return id
-        }
-        let id = UUID().uuidString.lowercased()
-        try? Keychain.set(Data(id.utf8), for: installationKey)
-        return id
+    func isOn(_ serverUrl: String) -> Bool {
+        guard let mine = try? MfaMessage.origin(self.serverUrl) else { return false }
+        return mine == (try? MfaMessage.origin(serverUrl))
     }
 
-    static func account() -> PairedAccount? {
-        KeychainCodable.load(PairedAccount.self, accountKey)
+    var host: String { URL(string: serverUrl)?.host() ?? serverUrl }
+}
+
+extension PairedAccount {
+    /// A pairing saved before KyAuth held several has no `id`: it keeps the original Keychain names.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            serverUrl: try values.decode(String.self, forKey: .serverUrl),
+            deviceId: try values.decode(String.self, forKey: .deviceId),
+            deviceName: try values.decode(String.self, forKey: .deviceName),
+            username: try values.decodeIfPresent(String.self, forKey: .username),
+            userId: try values.decodeIfPresent(String.self, forKey: .userId),
+            canSignOn: try values.decode(Bool.self, forKey: .canSignOn),
+            attestedLevel: try values.decode(String.self, forKey: .attestedLevel),
+            attestationReason: try values.decode(String.self, forKey: .attestationReason),
+            id: try values.decodeIfPresent(String.self, forKey: .id) ?? PairingItem.legacyId
+        )
+    }
+}
+
+/// The pairings, at most one per server origin, and this phone's identifier at each server. A
+/// Keychain read error throws rather than reading as "no pairings", so a write never drops one.
+enum PairingStore {
+    private static let pairingsKey = "pairings"
+    private static let identifiersKey = "installation-ids"
+    /// The single-pairing layout of 0.6.1 and earlier.
+    private static let legacyPairingKey = "pairing"
+    private static let legacyIdentifierKey = "installation-id"
+
+    static func accounts() throws -> [PairedAccount] {
+        if let data = try Keychain.get(pairingsKey) {
+            return (try? JSONDecoder().decode([PairedAccount].self, from: data)) ?? []
+        }
+        guard let data = try Keychain.get(legacyPairingKey),
+              let legacy = try? JSONDecoder().decode(PairedAccount.self, from: data)
+        else { return [] }
+        // The list is written last: an interrupted migration runs again from the untouched original.
+        if let identifier = try Keychain.get(legacyIdentifierKey).flatMap({ String(data: $0, encoding: .utf8) }) {
+            var identifiers = try identifiers()
+            identifiers[try MfaMessage.origin(legacy.serverUrl)] = identifier
+            try KeychainCodable.save(identifiers, identifiersKey)
+        }
+        try KeychainCodable.save([legacy], pairingsKey)
+        Keychain.delete(legacyPairingKey)
+        Keychain.delete(legacyIdentifierKey)
+        return [legacy]
+    }
+
+    /// The id a pairing with `serverUrl` uses: its existing pairing's, so pairing again replaces that
+    /// one only; else the original names while they are free; else a new one.
+    static func id(for serverUrl: String, in accounts: [PairedAccount]) -> String {
+        if let existing = accounts.first(where: { $0.isOn(serverUrl) }) { return existing.id }
+        return accounts.contains { $0.id == PairingItem.legacyId } ? UUID().uuidString.lowercased() : PairingItem.legacyId
+    }
+
+    /// This phone's identifier at `serverUrl`. KyIdentity upserts a re-pairing on (user,
+    /// deviceIdentifier), so it survives re-pairing and unpairing; it differs per server, so servers
+    /// cannot link the phone by it.
+    static func deviceIdentifier(for serverUrl: String) throws -> String {
+        let origin = try MfaMessage.origin(serverUrl)
+        var identifiers = try identifiers()
+        if let identifier = identifiers[origin] { return identifier }
+        let identifier = UUID().uuidString.lowercased()
+        identifiers[origin] = identifier
+        try KeychainCodable.save(identifiers, identifiersKey)
+        return identifier
+    }
+
+    private static func identifiers() throws -> [String: String] {
+        try Keychain.get(identifiersKey).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
     }
 
     static func save(_ account: PairedAccount) throws {
-        try KeychainCodable.save(account, accountKey)
+        try KeychainCodable.save(replacing(account, in: accounts()), pairingsKey)
     }
 
-    static func clear() {
-        Keychain.delete(accountKey)
+    static func remove(_ id: String) throws {
+        try KeychainCodable.save(accounts().filter { $0.id != id }, pairingsKey)
+    }
+
+    /// `account` takes the place of any pairing with its id or server; a new one goes last.
+    static func replacing(_ account: PairedAccount, in accounts: [PairedAccount]) -> [PairedAccount] {
+        var updated = accounts
+        if let index = accounts.firstIndex(where: { $0.id == account.id || $0.isOn(account.serverUrl) }) {
+            updated[index] = account
+            return updated
+        }
+        return updated + [account]
     }
 }

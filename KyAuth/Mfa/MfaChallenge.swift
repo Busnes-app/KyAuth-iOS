@@ -6,6 +6,8 @@ struct MfaChallenge: Codable, Equatable, Identifiable {
     var username: String?
     let purpose: String
     let expiresAtEpochMs: Int64
+    /// The pairing it came to, whose server and key answer it.
+    var pairingId: String = PairingItem.legacyId
 
     var id: String { challengeId }
 
@@ -17,6 +19,21 @@ struct MfaChallenge: Codable, Equatable, Identifiable {
 
     func secondsRemaining(now: Date = Date()) -> Int64 {
         max(0, (expiresAtEpochMs - Int64(now.timeIntervalSince1970 * 1000) + 999) / 1000)
+    }
+}
+
+extension MfaChallenge {
+    /// A request saved before KyAuth held several pairings names none.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            challengeId: try values.decode(String.self, forKey: .challengeId),
+            serverUrl: try values.decode(String.self, forKey: .serverUrl),
+            username: try values.decodeIfPresent(String.self, forKey: .username),
+            purpose: try values.decode(String.self, forKey: .purpose),
+            expiresAtEpochMs: try values.decode(Int64.self, forKey: .expiresAtEpochMs),
+            pairingId: try values.decodeIfPresent(String.self, forKey: .pairingId) ?? PairingItem.legacyId
+        )
     }
 }
 
@@ -97,33 +114,42 @@ enum MfaPushParser {
             // KyIdentity's push names no user; the paired account is the one it is for.
             username: value("username", "user") ?? paired.username?.trimmedNonBlank,
             purpose: purpose,
-            expiresAtEpochMs: expiresAt
+            expiresAtEpochMs: expiresAt,
+            pairingId: paired.id
         )
     }
 }
 
-/// The one pending sign-in request. Clearing by ID keeps a newer request alive past a late answer.
+/// The pending sign-in request of each pairing, so one server's never replaces another's. Clearing by
+/// ID keeps a newer request alive past a late answer.
 enum MfaChallengeStore {
-    private static let key = "mfa-challenge"
+    private static let item = "mfa-challenge"
 
     static func save(_ challenge: MfaChallenge) {
-        try? KeychainCodable.save(challenge, key)
+        try? KeychainCodable.save(challenge, PairingItem.name(item, challenge.pairingId))
     }
 
-    static func load(now: Date = Date()) -> MfaChallenge? {
-        guard let challenge = KeychainCodable.load(MfaChallenge.self, key) else { return nil }
+    static func load(_ pairingId: String, now: Date = Date()) -> MfaChallenge? {
+        guard let challenge = KeychainCodable.load(MfaChallenge.self, PairingItem.name(item, pairingId)) else { return nil }
         if challenge.isExpired(now: now) {
-            clear()
+            clear(pairingId)
             return nil
         }
         return challenge
     }
 
-    static func clear() {
-        Keychain.delete(key)
+    /// The request to show: `pairingId`'s, so another server's never takes the card over, else the one
+    /// that expires first.
+    static func next(for accounts: [PairedAccount], preferring pairingId: String?) -> MfaChallenge? {
+        let pending = accounts.compactMap { load($0.id) }
+        return pending.first { $0.pairingId == pairingId } ?? pending.min { $0.expiresAtEpochMs < $1.expiresAtEpochMs }
     }
 
-    static func clear(challengeId: String) {
-        if load()?.challengeId == challengeId { clear() }
+    static func clear(_ pairingId: String) {
+        Keychain.delete(PairingItem.name(item, pairingId))
+    }
+
+    static func clear(_ challenge: MfaChallenge) {
+        if load(challenge.pairingId)?.challengeId == challenge.challengeId { clear(challenge.pairingId) }
     }
 }

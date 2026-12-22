@@ -10,7 +10,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 
 - `App/`: `KyAuthApp` (scene phase, URL handling), `AppDelegate` (APNs, notifications), `AppModel`
   (all state and workflows; views only call it), `DemoMode` (App Store review demo data).
-- `Pairing/`: QR/link parsing, endpoint validation, `PairingClient`, `PairingStore`,
+- `Pairing/`: QR/link parsing, endpoint validation, `ManualPairing` (typed and store-review codes,
+  Krotri's server addresses), `PairingClient`, `PairingStore`,
   `DeviceSigningKey` (Secure Enclave), `AppAttestor` + `AttestationReason`, `PushStore`,
   `PushRefreshClient`.
 - `Mfa/`: push parsing, the signed response message, the pending-request store, `MfaResponseClient`.
@@ -76,6 +77,18 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   entitlements, `PRODUCT_NAME`, target and scheme names, the `kyauth://` scheme, wire strings
   (`KyIdentity-Pairing-Proof`, `kyidentity-push-v2`) and storage keys are identities and keep
   their Ky names.
+- One app for Krotri and self-hosted servers (owner, 2026-12-22): a typed code goes to
+  `KrotriService.identityServer` unless "Use my own server" is on; a QR code or link names its server.
+  A `KR-` store-review code goes only to `KrotriService.reviewPairUrl`, a malformed one nowhere, and
+  no other typed code reaches the review server; the reply must name the review origin.
+- Several pairings, at most one per server origin (`PairingStore`, key `pairings`). Each owns its
+  device key, push keys, pending request and registered token under `PairingItem.name(item, id)`; the
+  first keeps the names of the single-pairing layout (id `default`), which migrates on first read.
+  The device identifier differs per server. A pairing, failed re-pair or unpair touches only its own
+  server. A Keychain read error throws; it never reads as "no pairings", so a write cannot drop one.
+- A push is opened with one pairing's keys and parsed against that same pairing. Requests are kept
+  per pairing; another server's never replaces the card on screen unless its notification is tapped.
+  A sign-on request uses the pairing whose server is its `issuer`.
 - Release builds require HTTPS; debug builds also accept loopback HTTP.
 - HTTPS retains the challenge’s normal SSL/hostname/time/anchor evaluation, then
   checks every evaluated certificate including its anchor: actual RSA at least
@@ -95,7 +108,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   push keys only, KyIdentity's IDs in plaintext; sealed pushes carry none. Adding a use from another category, or for another reason,
   updates it in the same change, together with `Distribution/AppStore/app-privacy.md`.
 - Device key: Secure Enclave P-256, `.privateKeyUsage` + `.userPresence`, replaced at every pairing
-  (a failed re-pair leaves the phone unpaired). A software key exists only in the simulator.
+  (a failed re-pair leaves that server unpaired). A software key exists only in the simulator.
 - Every signature and every vault unlock takes exactly one Face ID / passcode check; the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never
   touch the vault key, so they work while locked.

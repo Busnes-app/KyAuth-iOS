@@ -1,13 +1,35 @@
 import Foundation
 
-/// The APNs device token Apple last gave KyAuth, and the one KyIdentity last acknowledged.
+/// The APNs device token Apple last gave KyAuth, and the one each paired server last acknowledged.
 /// They differ after a token rotation; Vault then offers "Reconnect sign-in requests".
 struct PushState: Codable, Equatable {
     var latestToken: String?
-    var registeredToken: String?
+    /// By pairing id.
+    var registeredTokens: [String: String] = [:]
 
-    func needsRefresh(paired: Bool) -> Bool {
-        paired && latestToken != nil && latestToken != registeredToken
+    func needsRefresh(_ pairingId: String) -> Bool {
+        latestToken != nil && latestToken != registeredTokens[pairingId]
+    }
+}
+
+extension PushState {
+    private enum CodingKeys: String, CodingKey {
+        case latestToken, registeredTokens
+        /// The one pairing's token, before KyAuth held several.
+        case registeredToken
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        latestToken = try values.decodeIfPresent(String.self, forKey: .latestToken)
+        registeredTokens = try values.decodeIfPresent([String: String].self, forKey: .registeredTokens)
+            ?? values.decodeIfPresent(String.self, forKey: .registeredToken).map { [PairingItem.legacyId: $0] } ?? [:]
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(latestToken, forKey: .latestToken)
+        try values.encode(registeredTokens, forKey: .registeredTokens)
     }
 }
 

@@ -24,6 +24,8 @@ struct SignOnRequest: Equatable {
     let issuer: String
     /// When the consumer wrote it; the consumer gives up on it 180 s later.
     let createdAt: Date
+    /// The pairing whose server is `issuer`.
+    var pairingId: String = PairingItem.legacyId
 }
 
 enum SignOnResponse: Equatable {
@@ -73,7 +75,7 @@ struct SignOnHandoff {
     /// Reads and deletes the request (single use), then validates it: age and consumer, client ID,
     /// origin, `cnf` (optional), pairing, issuer. Whether this device may sign on is KyIdentity's to decide at
     /// `/oauth/token`: the flag saved at pairing goes stale when it is changed on the devices page.
-    func take(nonce: String, paired: PairedAccount?, now: Date = Date()) throws -> SignOnRequest {
+    func take(nonce: String, paired: [PairedAccount], now: Date = Date()) throws -> SignOnRequest {
         guard Self.isBase64url32(nonce) else { throw SignOnRefusal.expired }
         let file = root.appendingPathComponent("requests/\(nonce).json")
         guard let data = try? Data(contentsOf: file) else { throw SignOnRefusal.expired }
@@ -81,7 +83,7 @@ struct SignOnHandoff {
         return try Self.validate(data, nonce: nonce, paired: paired, now: now)
     }
 
-    static func validate(_ data: Data, nonce: String, paired: PairedAccount?, now: Date) throws -> SignOnRequest {
+    static func validate(_ data: Data, nonce: String, paired: [PairedAccount], now: Date) throws -> SignOnRequest {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               json["v"] as? Int == 1, json["nonce"] as? String == nonce,
               let createdAt = (json["createdAtMs"] as? NSNumber)?.int64Value
@@ -104,15 +106,16 @@ struct SignOnHandoff {
         guard json["cnf"] == nil || cnf.map(Self.isBase64url32) == true else {
             throw SignOnRefusal.refused("The app sent an invalid sign-in request.", consumer)
         }
-        guard let paired, let userId = paired.userId, !userId.isBlank else {
+        let usable = paired.filter { !($0.userId ?? "").isBlank }
+        guard !usable.isEmpty else {
             throw SignOnRefusal.refused("\(Brand.name) is not paired with \(Brand.identityName).", consumer)
         }
         let issuer = json["issuer"] as? String ?? ""
-        guard sameIssuer(issuer, paired.serverUrl) else {
+        guard let account = usable.first(where: { sameIssuer(issuer, $0.serverUrl) }) else {
             throw SignOnRefusal.refused("\(Brand.name) is paired with a different \(Brand.identityName) server.", consumer)
         }
         return SignOnRequest(nonce: nonce, consumer: consumer, clientId: clientId, origin: origin, cnf: cnf, issuer: issuer,
-                             createdAt: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000))
+                             createdAt: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000), pairingId: account.id)
     }
 
     /// scheme, host, port and path must match; two unparseable values are not the same issuer.

@@ -11,8 +11,7 @@ final class NotificationService: UNNotificationServiceExtension {
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
         pending = (request, contentHandler)
-        let fields = try? PushPayload.fields(request.content.userInfo, keys: PushKeyStore.load())
-        deliver(purpose: fields?["purpose"] as? String)
+        deliver(purpose: PushPayload.purpose(request.content.userInfo, keys: PushKeyStore.all()))
     }
 
     /// Out of time before the payload was opened: still show the fixed text, never what was sent.

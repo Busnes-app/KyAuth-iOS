@@ -42,7 +42,7 @@ struct RootView: View {
         .alert("\(Brand.name) Was Erased", isPresented: $model.erasedAfterPins) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("A wrong PIN was entered five times, so \(Brand.name) erased its codes, pairing and PIN on this device.")
+            Text("A wrong PIN was entered five times, so \(Brand.name) erased its codes, pairings and PIN on this device.")
         }
         .overlay(alignment: .bottom) { Toast(message: $model.notice) }
         // Outermost, so the sheet and alerts above resolve theme colors and the suite face too.

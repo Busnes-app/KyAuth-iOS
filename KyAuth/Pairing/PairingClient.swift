@@ -18,7 +18,8 @@ struct PairingClient {
         pushToken: String,
         pushKeys: PushKeys,
         publicKey: String,
-        appAttest: AppAttestation?
+        appAttest: AppAttestation?,
+        pairingId: String
     ) async throws -> PairedAccount {
         let endpoint = try PairingEndpoint.validatedRegistrationUrl(pairing.serverUrl, pairing.registrationUrl)
         let proof = try PairingProof(pairing)
@@ -30,7 +31,9 @@ struct PairingClient {
         let headers = proof.map { [PairingProof.header: $0.request(body)] } ?? [:]
         let response = try await http.send("POST", endpoint, body: body, headers: headers)
         let json = try Self.acceptedReply(response, proof: proof, request: body)
-        return try Self.parseRegistration(json, pairing: pairing, deviceName: deviceName, attested: appAttest != nil)
+        var account = try Self.parseRegistration(json, pairing: pairing, deviceName: deviceName, attested: appAttest != nil)
+        account.id = pairingId
+        return account
     }
 
     /// The reply's JSON, read only after a proof pairing's reply proof checks out.

@@ -45,7 +45,7 @@ struct DemoModeTests {
     }
 
     @Test func demoRunsInMemoryAndLockingEndsIt() throws {
-        let model = AppModel(account: nil)
+        let model = AppModel(accounts: [])
         model.startDemo()
         #expect(model.isDemo)
         #expect(model.lockState == .unlocked)
@@ -62,7 +62,7 @@ struct DemoModeTests {
     }
 
     @Test func modelRefusesWeakAddsReplacementsAndCopies() throws {
-        let model = AppModel(account: nil)
+        let model = AppModel(accounts: [])
         model.startDemo()
         let original = model.entries
         var weak = original[0]
@@ -84,7 +84,7 @@ struct DemoModeTests {
 
     /// Copy exists to paste in another app, and switching to it locks KyAuth.
     @Test func leavingKyAuthKeepsACopiedCodeAndOtherLocksClearIt() throws {
-        let model = AppModel(account: nil)
+        let model = AppModel(accounts: [])
         model.startDemo()
         let entry = model.entries[0]
         let now = Date()
@@ -100,7 +100,7 @@ struct DemoModeTests {
 
     /// A tap just after a period ends copies the new period's code, not the one last drawn.
     @Test func copyTakesTheCodeAtTheMomentOfCopying() throws {
-        let model = AppModel(account: nil)
+        let model = AppModel(accounts: [])
         model.startDemo()
         let entry = model.entries[0]
         // The start of the next period: its code, and an expiry still ahead when the test reads it.
@@ -112,7 +112,7 @@ struct DemoModeTests {
 
     /// Lock, the idle lock and the PIN screen's Cancel must not unlock again on their own.
     @Test func theLockScreenPromptsOnlyAtLaunchAndAfterLeaving() {
-        let model = AppModel(account: nil)
+        let model = AppModel(accounts: [])
         #expect(model.takeAutoUnlock())
         #expect(!model.takeAutoUnlock())
         model.lock(leavingApp: true)
@@ -124,7 +124,7 @@ struct DemoModeTests {
 
     @Test func pairedPhoneNeverRunsTheDemo() {
         let paired = PairedAccount(serverUrl: "https://id.example.com", deviceId: "d1", deviceName: "iPhone")
-        let model = AppModel(account: paired)
+        let model = AppModel(accounts: [paired])
         model.startDemo()
         #expect(!model.isDemo)
         #expect(model.lockState == .locked)

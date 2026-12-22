@@ -6,12 +6,12 @@ import Testing
 @MainActor
 struct PairingFormTests {
     private func draft() -> PairingDraft {
-        PairingDraft(serverUrl: "https://id.example.com", userId: "u-1", pinCode: "123456", deviceName: "Test")
+        PairingDraft(serverUrl: "https://id.example.com", userId: "u-1", code: "123456", deviceName: "Test")
     }
 
     /// Pairing by link or by hand means leaving KyAuth, which locks it; the form must survive that.
     @Test func aLockKeepsTheFormAndShowsItAgain() {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.startDemo() // the one way to an unlocked model without Face ID
         model.pairingDraft = draft()
         model.lock()
@@ -25,7 +25,7 @@ struct PairingFormTests {
     }
 
     @Test func closingTheFormWhileUnlockedForgetsIt() {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.startDemo()
         model.pairingDraft = draft()
         model.pairingFormClosed()
@@ -34,26 +34,26 @@ struct PairingFormTests {
     }
 
     @Test func noFormWasOpenSoNothingComesBack() {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.startDemo()
         model.lock()
         #expect(!model.resumePairing)
     }
 
     @Test func aKnownPushTokenIsUsedAtOnce() async throws {
-        let model = AppModel(account: nil, pushState: PushState(latestToken: "ab"))
+        let model = AppModel(accounts: [], pushState: PushState(latestToken: "ab"))
         #expect(try await model.pushTokenForPairing(timeout: .zero) == "ab")
     }
 
     @Test func pairingStopsWaitingForApplePush() async {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         await #expect(throws: PairingError.invalid("Apple Push did not answer. Check the connection, then try again.")) {
             try await model.pushTokenForPairing(timeout: .milliseconds(300))
         }
     }
 
     @Test func anApplePushRefusalEndsTheWaitWithItsReason() async {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         let refusal = URLError(.notConnectedToInternet)
         Task {
             try? await Task.sleep(for: .milliseconds(100))
@@ -68,7 +68,7 @@ struct PairingFormTests {
 
     /// A second pairing would replace the first one's device key, and its failure would delete it.
     @Test func onePairingAtATimeAndItsErrorOutlivesTheForm() async throws {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.pairingDraft = draft()
         let pairing = try QrPairing(serverUrl: "https://id.example.com", pinCode: "123456", userId: "u-1")
         let first = Task { try await model.pair(pairing, deviceName: "Test") }
@@ -87,7 +87,7 @@ struct PairingFormTests {
         let account = PairedAccount(
             serverUrl: "https://id.example.com", deviceId: "d", deviceName: "iPhone", userId: "u", canSignOn: true
         )
-        let model = AppModel(account: account, pushState: PushState(latestToken: "ab"))
+        let model = AppModel(accounts: [account], pushState: PushState(latestToken: "ab"))
         let pairing = try QrPairing(
             serverUrl: "https://id.example.com", pairingToken: "pt-1", userId: "u-1",
             expiresAtEpochSeconds: Int64(Date().timeIntervalSince1970) - 1
@@ -95,7 +95,7 @@ struct PairingFormTests {
         await #expect(throws: PairingError.invalid("Pairing credential has expired")) {
             try await model.pair(pairing, deviceName: "Test")
         }
-        #expect(model.account == account)
+        #expect(model.accounts == [account])
     }
 }
 
@@ -396,11 +396,12 @@ struct PushRefreshTests {
 
     @Test func tokenIsLowercaseHexAndRefreshFollowsRotation() {
         #expect(PushStore.hex(Data([0x0a, 0xff])) == "0aff")
-        var state = PushState(latestToken: "a", registeredToken: "a")
-        #expect(!state.needsRefresh(paired: true))
-        state.latestToken = "b"
-        #expect(state.needsRefresh(paired: true))
-        #expect(!state.needsRefresh(paired: false))
+        var state = PushState(latestToken: "a", registeredTokens: ["default": "a", "second": "old"])
+        #expect(!state.needsRefresh("default"))
+        #expect(state.needsRefresh("second"))
+        #expect(state.needsRefresh("never-registered"))
+        state.latestToken = nil
+        #expect(!state.needsRefresh("second"))
     }
 }
 

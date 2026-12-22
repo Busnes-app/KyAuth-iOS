@@ -85,6 +85,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
-        await MainActor.run { model.handlePush(userInfo) }
+        await MainActor.run { model.handlePush(userInfo, opened: true) }
     }
 }

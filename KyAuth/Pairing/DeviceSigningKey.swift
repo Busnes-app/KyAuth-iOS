@@ -15,11 +15,11 @@ enum DeviceKeyError: LocalizedError {
     }
 }
 
-/// The P-256 key KyIdentity knows this device by. It lives in the Secure Enclave, cannot be
+/// The P-256 key one KyIdentity server knows this device by; every pairing has its own. It lives in the Secure Enclave, cannot be
 /// exported, and every signature needs a user-presence check (`.privateKeyUsage` + `.userPresence`).
 /// The Keychain holds only the enclave's wrapped handle, which is useless on any other device.
 enum DeviceSigningKey {
-    private static let account = "device-signing-key-v1"
+    private static let item = "device-signing-key-v1"
 
     private struct Stored: Codable {
         /// `enclave` in production; `software` only in the simulator, which has no Secure Enclave.
@@ -27,9 +27,10 @@ enum DeviceSigningKey {
         let data: Data
     }
 
-    /// Deletes any old key and creates a fresh one for a new pairing. Returns the SPKI DER.
-    static func regenerate() throws -> Data {
-        delete()
+    /// Deletes the pairing's old key and creates a fresh one. Returns the SPKI DER.
+    static func regenerate(_ pairingId: String) throws -> Data {
+        delete(pairingId)
+        let account = PairingItem.name(item, pairingId)
         if SecureEnclave.isAvailable {
             var error: Unmanaged<CFError>?
             guard let access = SecAccessControlCreateWithFlags(
@@ -50,11 +51,11 @@ enum DeviceSigningKey {
         #endif
     }
 
-    static var exists: Bool { Keychain.exists(account) }
+    static func exists(_ pairingId: String) -> Bool { Keychain.exists(PairingItem.name(item, pairingId)) }
 
     /// Signs [message] (SHA-256 inside). [context] must already be evaluated by `UserPresence`.
-    static func sign(_ message: Data, context: LAContext) throws -> P256.Signing.ECDSASignature {
-        guard let stored = KeychainCodable.load(Stored.self, account) else { throw DeviceKeyError.missing }
+    static func sign(_ message: Data, pairing pairingId: String, context: LAContext) throws -> P256.Signing.ECDSASignature {
+        guard let stored = KeychainCodable.load(Stored.self, PairingItem.name(item, pairingId)) else { throw DeviceKeyError.missing }
         switch stored.kind {
         case "enclave":
             // Removing the device passcode destroys the enclave key but not this handle to it.
@@ -71,7 +72,7 @@ enum DeviceSigningKey {
         }
     }
 
-    static func delete() {
-        Keychain.delete(account)
+    static func delete(_ pairingId: String) {
+        Keychain.delete(PairingItem.name(item, pairingId))
     }
 }
