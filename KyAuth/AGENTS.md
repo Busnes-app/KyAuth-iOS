@@ -172,9 +172,9 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 ## Work Guidance
 
 - Native iOS look: system `TabView` (Codes, Settings), forms and lists, text in system label
-  colors, on the six suite theme pairs of ky-ui 0.11.0 (`THEME_PAIRS`): Busnes (default), Matter,
-  Ocean, Forest, Ky, Nord. Each pair is `<Pair><Role>.colorset` (Background, Surface, Accent,
-  OnAccent, Danger, Warning, Success and their `Soft` tints) with light and dark halves; Busnes's
+  colors, on the six theme pairs of a Krotri build (ky-ui 0.22.0 `pairsForBrand('krotri')`): Heather
+  (default), Matter, Keystone, Forest, Damson, Nord. Each pair is `<Pair><Role>.colorset` (Background, Surface, Accent,
+  OnAccent, Danger, Warning, Success and their `Soft` tints) with light and dark halves; Heather's
   accent is `AccentColor`. `scripts/theme-colorsets.py --write` generates them from values copied
   from ky-ui; change ky-ui first, never a color set by hand.
 - Use `ThemedForm`/`ThemedList` instead of `Form`/`List`, `.themeBackground` behind other screens,
@@ -197,12 +197,14 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   `ThemedForm` instead (`ThemePickerView`).
 - Appearance setting (`UI/Theme.swift`, applied on the window by `UI/Appearance.swift`): the row
   "Light or dark" (System, default, follows iOS; Light; Dark), saved as `appearance`, and Theme,
-  a pair, saved as `theme-pair` (ky-ui pair IDs). A saved `light`/`dark` with no pair is the former Busnes Light/Dark
-  and stays Busnes with that half forced; a pair that is not one of the six resets to Busnes
-  following the system. Android's other themes are not ported.
+  a pair, saved as `theme-pair` (ky-ui pair IDs). A saved `light`/`dark` with no pair, or
+  a saved Busnes, becomes Heather with that appearance; any other pair that is not one of the six
+  resets to Heather following the system. Android's other themes are not ported.
 - States use `StatusLabel` (a word with its icon, in `.themeDanger`, `.themeWarning` or
   `.themeSuccess`), never color alone; a row that carries a state may use its `Soft` tint. Danger is
-  ky-ui's crimson, never the accent. Destructive buttons and system alerts keep system red.
+  ky-ui's crimson (vermilion on Damson), never the accent. Destructive buttons and system alerts keep system red.
+- App icons are the Krotri mark on Heather: `Brand/icon.svg` is the only source and
+  `swift scripts/render-icons.swift` writes the light, dark and tinted icons and `BrandIcon`.
 - No third-party dependencies. Keep security checks fail-closed and add a focused test for
   non-trivial logic.
 

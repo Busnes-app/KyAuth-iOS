@@ -3,25 +3,35 @@ import Testing
 @testable import KyAuth
 
 struct ThemeMigrationTests {
-    @Test func freshInstallIsBusnesFollowingTheSystem() {
-        #expect(ThemeChoice(storedPair: nil, storedAppearance: nil) == ThemeChoice(pair: .busnes, appearance: .system))
+    @Test func freshInstallIsHeatherFollowingTheSystem() {
+        #expect(ThemeChoice(storedPair: nil, storedAppearance: nil) == ThemeChoice(pair: .heather, appearance: .system))
     }
 
-    @Test func formerBusnesLightAndDarkForceThatHalf() {
-        #expect(ThemeChoice(storedPair: nil, storedAppearance: "light") == ThemeChoice(pair: .busnes, appearance: .light))
-        #expect(ThemeChoice(storedPair: nil, storedAppearance: "dark") == ThemeChoice(pair: .busnes, appearance: .dark))
-        #expect(ThemeChoice(storedPair: nil, storedAppearance: "system") == ThemeChoice(pair: .busnes, appearance: .system))
+    @Test func anAppearanceSavedBeforeThePairsForcesThatHalf() {
+        #expect(ThemeChoice(storedPair: nil, storedAppearance: "light") == ThemeChoice(pair: .heather, appearance: .light))
+        #expect(ThemeChoice(storedPair: nil, storedAppearance: "dark") == ThemeChoice(pair: .heather, appearance: .dark))
+        #expect(ThemeChoice(storedPair: nil, storedAppearance: "system") == ThemeChoice(pair: .heather, appearance: .system))
     }
 
     @Test func unknownAppearanceFollowsTheSystem() {
         #expect(ThemeChoice(storedPair: nil, storedAppearance: "oled") == ThemeChoice())
-        #expect(ThemeChoice(storedPair: "ocean-pair", storedAppearance: "sepia") == ThemeChoice(pair: .ocean, appearance: .system))
+        #expect(ThemeChoice(storedPair: "keystone-pair", storedAppearance: "sepia") == ThemeChoice(pair: .keystone, appearance: .system))
     }
 
-    @Test func removedOrUnknownPairResetsToBusnesFollowingTheSystem() {
-        for removed in ["tropics", "tropic-night", "coffee", "cyber-punk", "neon-purple", "space", "sky", "sun", "cyber", "oled", "", "Busnes"] {
+    @Test func removedOrUnknownPairResetsToHeatherFollowingTheSystem() {
+        for removed in ["tropics", "tropic-night", "coffee", "cyber-punk", "neon-purple", "space", "sky", "sun", "cyber", "oled", "ocean-pair", "ky-pair", "", "Busnes"] {
             #expect(ThemeChoice(storedPair: removed, storedAppearance: "dark") == ThemeChoice(), "\(removed)")
         }
+    }
+
+    @Test func aSavedBusnesBecomesHeatherAndKeepsItsAppearance() {
+        for appearance in Appearance.allCases {
+            #expect(ThemeChoice(storedPair: "busnes-pair", storedAppearance: appearance.rawValue) == ThemeChoice(pair: .heather, appearance: appearance))
+        }
+    }
+
+    @Test func theDefaultIsTheBrands() throws {
+        #expect(ThemeChoice().pair.rawValue == (try BrandTests.build()["defaultTheme"] as? String))
     }
 
     @Test func everySavedPairRoundTrips() {
@@ -33,8 +43,8 @@ struct ThemeMigrationTests {
     }
 
     @Test func pairIDsAreKyUISuiteIDs() {
-        #expect(ThemePair.allCases.map(\.rawValue) == ["busnes-pair", "matter-pair", "ocean-pair", "forest-pair", "ky-pair", "nord-pair"])
-        #expect(ThemePair.allCases.map(\.title) == ["Busnes", "Matter", "Ocean", "Forest", "Ky", "Nord"])
+        #expect(ThemePair.allCases.map(\.rawValue) == ["heather-pair", "matter-pair", "keystone-pair", "forest-pair", "damson-pair", "nord-pair"])
+        #expect(ThemePair.allCases.map(\.title) == ["Heather", "Matter", "Keystone", "Forest", "Damson", "Nord"])
     }
 
     @Test func readsBothKeysFromDefaults() throws {
@@ -42,16 +52,16 @@ struct ThemeMigrationTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set("dark", forKey: Appearance.defaultsKey)
-        #expect(ThemeChoice(defaults: defaults) == ThemeChoice(pair: .busnes, appearance: .dark))
+        #expect(ThemeChoice(defaults: defaults) == ThemeChoice(pair: .heather, appearance: .dark))
         defaults.set("nord-pair", forKey: ThemePair.defaultsKey)
         #expect(ThemeChoice(defaults: defaults) == ThemeChoice(pair: .nord, appearance: .dark))
         defaults.set("cyber-punk", forKey: ThemePair.defaultsKey)
         #expect(ThemeChoice(defaults: defaults) == ThemeChoice())
     }
 
-    @Test func busnesAccentIsTheGlobalAccentColor() {
-        #expect(ThemePair.busnes.assetName(.accent) == "AccentColor")
-        #expect(ThemePair.busnes.assetName(.background) == "BusnesBackground")
+    @Test func heatherAccentIsTheGlobalAccentColor() {
+        #expect(ThemePair.heather.assetName(.accent) == "AccentColor")
+        #expect(ThemePair.heather.assetName(.background) == "HeatherBackground")
         #expect(ThemePair.forest.assetName(.successSoft) == "ForestSuccessSoft")
     }
 }

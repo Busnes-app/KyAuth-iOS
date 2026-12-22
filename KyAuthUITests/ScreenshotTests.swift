@@ -1,7 +1,7 @@
 import XCTest
 
 /// App Store screenshots from the review demo (`DemoMode`, "Try Demo" on a fresh install's lock
-/// screen): example codes and a simulated sign-in request, in Busnes Light and Busnes Dark. Not a
+/// screen): example codes and a simulated sign-in request, in Heather Light and Heather Dark. Not a
 /// correctness test. Skipped unless `KYAUTH_SCREENSHOTS=1`; `scripts/capture-screenshots.sh` sets it
 /// and exports the attachments from the result bundle.
 final class ScreenshotTests: XCTestCase {
@@ -36,7 +36,7 @@ final class ScreenshotTests: XCTestCase {
     private func captureRequestThenCodes(_ app: XCUIApplication, suffix: String) throws {
         let deny = app.buttons["Deny"]
         XCTAssertTrue(deny.waitForExistence(timeout: 25), "No demo sign-in request arrived")
-        settle(3) // the "request received" toast lasts 2.5 s
+        settle(5) // the "request received" toast lasts 2.5 s, then fades
         let left = 30 - Int(Date().timeIntervalSince1970) % 30
         if left < 20 { settle(TimeInterval(left) + 1) } // the request itself lasts 60 s
         capture("02-request-\(suffix)")
@@ -44,7 +44,7 @@ final class ScreenshotTests: XCTestCase {
         deny.tap()
         if !deny.waitForNonExistence(timeout: 3) { deny.tap() }
         XCTAssertTrue(deny.waitForNonExistence(timeout: 3), "The request did not clear")
-        settle(3) // the "Sign-in denied" toast
+        settle(5) // the "Sign-in denied" toast
         capture("01-codes-\(suffix)")
     }
 

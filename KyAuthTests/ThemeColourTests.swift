@@ -37,9 +37,9 @@ struct ThemeColourTests {
         #expect(button >= 4.5, "\(half): onAccent on accent \(button)")
     }
 
-    @Test func dangerIsNeverTheBusnesAccent() throws {
+    @Test func dangerIsNeverTheHeatherAccent() throws {
         for dark in [false, true] {
-            #expect(try Self.color(.busnes, .danger, dark: dark) != Self.color(.busnes, .accent, dark: dark))
+            #expect(try Self.color(.heather, .danger, dark: dark) != Self.color(.heather, .accent, dark: dark))
         }
     }
 

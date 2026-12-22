@@ -9,6 +9,8 @@
 
 import AppKit
 
+/// The store title `scripts/brand.py` writes.
+let appName = try String(contentsOfFile: "Distribution/AppStore/en-US/name.txt", encoding: .utf8)
 let tagline = "Sign-in codes and approvals that stay on your device."
 
 struct Palette {
@@ -21,9 +23,10 @@ func hex(_ value: UInt32) -> NSColor {
             blue: CGFloat(value & 0xff) / 255, alpha: 1)
 }
 
+/// ky-ui Heather, light and dark.
 let palettes = [
-    Palette(name: "light", background: hex(0xf8f6f0), text: hex(0x182326), secondary: hex(0x5b6669), accent: hex(0xbf3f18)),
-    Palette(name: "dark", background: hex(0x182326), text: hex(0xf8f6f0), secondary: hex(0xb4bcbe), accent: hex(0xf5865f)),
+    Palette(name: "light", background: hex(0xf3f4f7), text: hex(0x1b1e2b), secondary: hex(0x4c5061), accent: hex(0x5b4482)),
+    Palette(name: "dark", background: hex(0x1e212b), text: hex(0xeff1f7), secondary: hex(0xbcc1d4), accent: hex(0xbaa6e3)),
 ]
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -67,7 +70,7 @@ func glow(at center: CGPoint, radius: CGFloat, _ palette: Palette, in cg: CGCont
     cg.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
 }
 
-/// A phone: the screenshot with rounded screen corners inside a charcoal bezel, tilted about its centre.
+/// A phone: the screenshot with rounded screen corners inside a dark bezel, tilted about its centre.
 func drawPhone(_ shot: NSImage, center: CGPoint, height phoneHeight: CGFloat, degrees: CGFloat, in cg: CGContext) {
     let screen = CGSize(width: phoneHeight * 1206 / 2622, height: phoneHeight)
     let bezel = phoneHeight * 0.02
@@ -90,7 +93,7 @@ func drawPhone(_ shot: NSImage, center: CGPoint, height phoneHeight: CGFloat, de
     cg.restoreGState()
 }
 
-/// Icon, "KyAuth" and the tagline stacked inside `box`, centred or left-aligned, at `scale`
+/// Icon, appName and the tagline stacked inside `box`, centred or left-aligned, at `scale`
 /// (1 = 250 px icon). The tagline shrinks until it fits the box.
 func drawTitle(in box: CGRect, centred: Bool, scale: CGFloat, _ palette: Palette, in cg: CGContext) {
     let iconSize = 250 * scale
@@ -100,7 +103,7 @@ func drawTitle(in box: CGRect, centred: Bool, scale: CGFloat, _ palette: Palette
         taglineAttributes = [.font: NSFont.systemFont(ofSize: taglineSize, weight: .medium), .foregroundColor: palette.secondary]
         taglineSize -= 1
     } while (tagline as NSString).size(withAttributes: taglineAttributes).width > box.width
-    let name = NSAttributedString(string: "KyAuth", attributes: [
+    let name = NSAttributedString(string: appName, attributes: [
         .font: NSFont.systemFont(ofSize: 170 * scale, weight: .bold), .foregroundColor: palette.text, .kern: -2 * scale,
     ])
     let line = NSAttributedString(string: tagline, attributes: taglineAttributes)

@@ -5,11 +5,14 @@ import Testing
 /// The names users see come from ky-ui's Brand/brand-build.json, through scripts/brand.py
 /// (Brand.swift, Brand.xcconfig). This checks the built app, not only the generated files.
 struct BrandTests {
-    static func native(_ product: String) throws -> [String: String] {
+    static func build() throws -> [String: Any] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Brand/brand-build.json")
-        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        let products = try #require(json["products"] as? [String: [String: Any]])
+        return try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    static func native(_ product: String) throws -> [String: String] {
+        let products = try #require(build()["products"] as? [String: [String: Any]])
         return try #require(products[product]?["native"] as? [String: String])
     }
 

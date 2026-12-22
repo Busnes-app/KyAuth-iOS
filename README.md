@@ -102,10 +102,10 @@ not evidence of live push or security qualification. Design contracts are in `do
 
 The names users see (the app, the push extension, permission prompts, in-app text and the
 App Store name) come from ky-ui's generated build input, vendored as `Brand/brand-build.json`.
-To change them, change ky-ui `src/brand.json`, then:
+To change them, change ky-ui `src/brand-krotri.json`, then:
 
 ```sh
-node <ky-ui>/scripts/brand.mjs > Brand/brand-build.json   # Node 26
+KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > Brand/brand-build.json   # Node 26
 python3 -I scripts/brand.py                               # writes Brand/Brand.xcconfig,
                                                           # Shared/Brand.swift, en-US/name.txt
 ```

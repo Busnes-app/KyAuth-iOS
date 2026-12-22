@@ -716,7 +716,7 @@ final class AppModel {
         pinEnabled = false
         idleMinutes = IdleLock.defaultMinutes
         appearance = .system
-        themePair = .busnes
+        themePair = .heather
         UIApplication.shared.registerForRemoteNotifications()
     }
 
