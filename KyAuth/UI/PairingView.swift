@@ -203,6 +203,11 @@ struct SignOnSheet: View {
                 Text(message)
                     .font(AppFont.ui(.title3))
                     .multilineTextAlignment(.center)
+                if working, model.isPairing {
+                    Text("Waiting for pairing to finish. Finish it in \(Brand.name), or cancel this sign-in.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 VStack(spacing: 12) {
                     Button {
@@ -212,10 +217,12 @@ struct SignOnSheet: View {
                         Text("Sign In").frame(maxWidth: .infinity)
                     }
                     .themedProminentButton()
+                    .disabled(working)
+                    // The pairing may wait for an answer behind the lock, so waiting for it can be cancelled.
                     Button("Cancel", role: .cancel) { model.cancelSignOn() }
+                        .disabled(working && !model.isPairing)
                 }
                 .controlSize(.large)
-                .disabled(working)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

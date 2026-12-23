@@ -133,6 +133,9 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   removes it. A pairing without push keys is asked too; only a failed read is unclear. A first pairing learns its device ID only from a push sealed to its own keys that names
   the code's user. A check stops, changing nothing, while a
   pairing is being made or once any pairing differs from before its Face ID prompt (`PairingSnapshot`).
+- While a pairing is being made, a sign-on waits for it (`checkPairingWhenFree`) until its consumer stops
+  waiting or the person cancels, and checks again if a pairing began during its check. A push request is
+  not answered then: the notice asks to finish pairing first.
 - Refused under a device ID taken over from an older pairing, the new pairing stays: the server may
   hold it under another ID. The text says that the old one no longer works and the new one is not
   confirmed, never that the phone is not paired. Nothing is then signed for a waiting request

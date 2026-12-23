@@ -58,6 +58,8 @@ final class AppModel {
     /// A pairing is talking to Apple Push or KyIdentity. Held here, not in the form, because a lock
     /// rebuilds the form while the pairing goes on.
     private(set) var isPairing = false
+    /// Tells a check that a pairing began, and may have ended, while it ran.
+    private var pairingsStarted = 0
     /// Whose pairing the one being made would replace, while it waits for the person's answer.
     private(set) var replacementQuestion: ReplacementQuestion?
     private var replacementAnswer: CheckedContinuation<Bool, Never>?
@@ -368,6 +370,7 @@ final class AppModel {
         // A second pairing would replace the first one's keys, and its failure would delete them.
         guard !isPairing else { throw PairingError.invalid("\(Brand.name) is already pairing. Wait for it to finish.") }
         isPairing = true
+        pairingsStarted += 1
         defer { isPairing = false }
         do {
             let generation = pairingGeneration
@@ -631,6 +634,21 @@ final class AppModel {
         }
     }
 
+    /// `checkPairing`, once any pairing being made has ended: until then nobody knows which key the server will
+    /// hold. Checks again if one began meanwhile, because that check changed nothing. Does not wait where there
+    /// is nothing to check, and asks nothing once `givenUp`.
+    private func checkPairingWhenFree(on serverUrl: String, givenUp: () -> Bool) async -> PairingCheck {
+        while true {
+            while isPairing, canCheckPairing(on: serverUrl), !givenUp() {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return .cancelled }
+            }
+            guard !givenUp() else { return .finished }
+            let generation = pairingsStarted
+            let check = await checkPairing(on: serverUrl)
+            guard check == .finished, generation != pairingsStarted, canCheckPairing(on: serverUrl) else { return check }
+        }
+    }
+
     /// The newest key first. A key is deleted only once the server accepted another one, or refused a first
     /// pairing under the device ID the server itself named.
     /// Stops, changing nothing, once a pairing is being made or anything differs from `before`: the server may
@@ -876,7 +894,15 @@ final class AppModel {
         }
         // Which key the server holds is settled first: only that one can answer.
         if canCheckPairing(on: challenge.serverUrl) {
+            let generation = pairingsStarted
             let check = await checkPairing(on: challenge.serverUrl)
+            // During a pairing the check did nothing. Unlike a sign-on this does not wait: a Face ID prompt
+            // minutes after the tap would be one nobody expects.
+            guard !isPairing else { return notice = "Finish pairing first, then answer the request." }
+            // One that began and ended during the prompt left the check just as empty.
+            guard generation == pairingsStarted else {
+                return notice = "\(Brand.name) was pairing meanwhile. Answer the request again."
+            }
             guard check != .cancelled else { return }
             if check == .refused || account(challenge.pairingId) == nil, let status = pairingStatus(on: challenge.serverUrl) { notice = status }
             guard check != .refused else { return }
@@ -1005,8 +1031,10 @@ final class AppModel {
         guard let request = signOnRequest else { return }
         // Approving this request approves no other one that took its place.
         func current() -> Bool { signOnRequest?.nonce == request.nonce }
+        // Its consumer stopped waiting: an ID token for it would be thrown away.
+        func tooLate() -> Bool { now().timeIntervalSince(request.createdAt) > Self.consumerWait }
         if canCheckPairing(on: request.issuer) {
-            let check = await checkPairing(on: request.issuer)
+            let check = await checkPairingWhenFree(on: request.issuer) { !current() || tooLate() }
             guard current() else { return }
             guard check != .cancelled else { return cancelSignOn() }
             if check == .refused {
@@ -1019,8 +1047,7 @@ final class AppModel {
                 nonce: request.nonce, consumer: request.consumer
             )
         }
-        // Its consumer stopped waiting: an ID token for it would be thrown away.
-        if now().timeIntervalSince(request.createdAt) > Self.consumerWait {
+        if tooLate() {
             let expired = SignOnRefusal.expired.errorDescription ?? ""
             signOnRequest = nil
             deliver(.error(expired), nonce: request.nonce, consumer: request.consumer)

@@ -804,6 +804,124 @@ extension MultiServerKeychainTests {
             #expect(model.notice == nil)
         }
 
+        /// Starts a pairing that waits for the answer about another person.
+        private func startPairing(_ model: AppModel) async throws -> Task<Void, Never> {
+            let task = Task { () -> Void in
+                try? await model.pair(QrPairing(serverUrl: server, pinCode: "123456", userId: "u-2"), deviceName: "iPhone")
+            }
+            for _ in 0..<1000 where model.replacementQuestion == nil { try? await Task.sleep(for: .milliseconds(5)) }
+            try #require(model.replacementQuestion != nil && model.isPairing)
+            return task
+        }
+
+        @Test func aSignOnWaitsForThePairing() async throws {
+            enum End: CaseIterable { case pairingEnds, cancelled, consumerGone, replaced }
+            for end in End.allCases {
+                defer { Self.clean() }
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                _ = try pairedPhone()
+                let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+                let nonce = try openSignOn("A", model, root)
+                try await unclear(pending(), model)
+                var prompts = 0
+                model.evaluatePresence = { _ in
+                    prompts += 1
+                    if end == .replaced { model.cancelSignOn() }
+                    throw UserPresenceError.cancelled
+                }
+                let pairing = try await startPairing(model)
+                var late: TimeInterval = 0
+                let signOn = Task { await model.approveSignOn(now: { Date().addingTimeInterval(late) }) }
+                try await Task.sleep(for: .milliseconds(500))
+                #expect(prompts == 0 && model.signOnRequest != nil, "it did not wait")
+                switch end {
+                case .pairingEnds, .replaced: model.answerReplacement(false)
+                case .cancelled: model.cancelSignOn()
+                case .consumerGone: late = 81
+                }
+                await signOn.value
+                #expect(prompts == (end == .pairingEnds || end == .replaced ? 1 : 0))
+                #expect(model.signOnRequest == nil)
+                #expect(try signOnStatus(nonce, root) == (end == .consumerGone ? "error" : "cancelled"))
+                model.answerReplacement(false)
+                await pairing.value
+            }
+        }
+
+        /// The pairing begins at the check's own Face ID prompt, and is still open or already over when it closes.
+        @Test func aCheckOvertakenByAPairingRunsAgain() async throws {
+            for overAtOnce in [true, false] {
+                defer { Self.clean() }
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                _ = try pairedPhone()
+                let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+                _ = try openSignOn("A", model, root)
+                try await unclear(pending(), model)
+                var prompts: [String] = []
+                var pairing: Task<Void, Never>?
+                model.refreshClient.http = { _, _ in Issue.record("asked"); throw HTTPError.unreachable }
+                model.evaluatePresence = { reason in
+                    prompts.append(reason)
+                    guard prompts.count == 1 else { throw UserPresenceError.cancelled }
+                    pairing = try await self.startPairing(model)
+                    if overAtOnce {
+                        // Another registration was lost meanwhile, so what this check knew is out of date.
+                        model.answerReplacement(false)
+                        await pairing?.value
+                        try await self.unclear(self.pending("newer"), model)
+                    }
+                    return LAContext()
+                }
+                let signOn = Task { await model.approveSignOn() }
+                for _ in 0..<1000 where pairing == nil { try? await Task.sleep(for: .milliseconds(5)) }
+                if !overAtOnce {
+                    try await Task.sleep(for: .milliseconds(500))
+                    #expect(prompts.count == 1)
+                    model.answerReplacement(false)
+                }
+                await pairing?.value
+                await signOn.value
+                // The second one is the check again, not the sign-on itself.
+                #expect(prompts.count == 2 && prompts.first == prompts.last)
+            }
+        }
+
+        @Test func aPushRequestIsNotAnsweredDuringAPairing() async throws {
+            for (beginsAtThePrompt, endsAtThePrompt) in [(false, false), (true, false), (true, true)] {
+                defer { Self.clean() }
+                _ = try pairedPhone()
+                let model = pushReady()
+                try await unclear(pending(), model)
+                let keys = PushKeys.generate()
+                try PushKeyStore.save(keys, "old")
+                model.handlePush(try push(sealed: keys))
+                let challenge = try #require(model.pendingChallenge)
+                var prompts = 0
+                var pairing: Task<Void, Never>?
+                model.evaluatePresence = { _ in
+                    prompts += 1
+                    guard prompts == 1 else { throw UserPresenceError.cancelled }
+                    pairing = try await self.startPairing(model)
+                    if endsAtThePrompt {
+                        model.answerReplacement(false)
+                        await pairing?.value
+                    }
+                    return LAContext()
+                }
+                if !beginsAtThePrompt { pairing = try await startPairing(model) }
+                await model.answer(challenge, approve: false, digits: "")
+                #expect(prompts == (beginsAtThePrompt ? 1 : 0))
+                #expect(model.notice == (endsAtThePrompt
+                    ? "\(Brand.name) was pairing meanwhile. Answer the request again."
+                    : "Finish pairing first, then answer the request."))
+                #expect(model.pendingChallenge != nil)
+                model.answerReplacement(false)
+                await pairing?.value
+            }
+        }
+
         /// Pairing again put another person on that server while a sign-in was waiting.
         @Test func aWaitingSignOnNeverGoesToAnotherPerson() async throws {
             defer { Self.clean() }
