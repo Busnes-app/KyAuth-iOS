@@ -859,12 +859,12 @@ extension MultiServerKeychainTests {
                 let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
                 _ = try openSignOn("A", model, root)
                 try await unclear(pending(), model)
-                var prompts = 0
+                var prompts: [String] = []
                 var pairing: Task<Void, Never>?
                 model.refreshClient.http = { _, _ in Issue.record("asked"); throw HTTPError.unreachable }
-                model.evaluatePresence = { _ in
-                    prompts += 1
-                    guard prompts == 1 else { throw UserPresenceError.cancelled }
+                model.evaluatePresence = { reason in
+                    prompts.append(reason)
+                    guard prompts.count == 1 else { throw UserPresenceError.cancelled }
                     pairing = try await self.startPairing(model)
                     if overAtOnce {
                         // Another registration was lost meanwhile, so what this check knew is out of date.
@@ -878,12 +878,13 @@ extension MultiServerKeychainTests {
                 for _ in 0..<1000 where pairing == nil { try? await Task.sleep(for: .milliseconds(5)) }
                 if !overAtOnce {
                     try await Task.sleep(for: .milliseconds(500))
-                    #expect(prompts == 1)
+                    #expect(prompts.count == 1)
                     model.answerReplacement(false)
                 }
                 await pairing?.value
                 await signOn.value
-                #expect(prompts == 2)
+                // The second one is the check again, not the sign-on itself.
+                #expect(prompts.count == 2 && prompts.first == prompts.last)
             }
         }
 
