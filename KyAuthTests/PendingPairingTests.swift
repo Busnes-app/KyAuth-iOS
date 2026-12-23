@@ -272,6 +272,47 @@ extension MultiServerKeychainTests {
             #expect(try !hasKeys("new"))
         }
 
+        /// Paired before KyAuth had push keys: the check itself, down to the signed request.
+        @Test func anOldPairingWithoutPushKeysIsAsked() async throws {
+            for readable in [true, false] {
+                defer { Self.clean() }
+                let model = try pairedPhone()
+                try await unclear(pending(), model)
+                let key = P256.Signing.PrivateKey()
+                for id in ["old", "new"] {
+                    let raw = id == "old" ? key.rawRepresentation : P256.Signing.PrivateKey().rawRepresentation
+                    let stored = try JSONSerialization.data(withJSONObject: ["kind": "software", "data": raw.base64EncodedString()])
+                    try Keychain.set(stored, for: PairingItem.name(PairingItem.deviceKey, id))
+                }
+                PushKeyStore.delete("old")
+                if !readable { try Keychain.set(Data("broken".utf8), for: PairingItem.name(PairingItem.pushKeys, "old")) }
+
+                model.evaluatePresence = { _ in LAContext() }
+                var sealed: [Bool] = []
+                // KyIdentity still holds the old key.
+                model.refreshClient.http = { _, data in
+                    let body = HTTPResponse(status: 0, body: data).json
+                    sealed.append(body["pushP256dh"] != nil)
+                    let issuedAt = try #require(body["issuedAt"] as? Int64)
+                    let message = try PushRefreshClient.message(
+                        serverUrl: server, deviceId: "d-1", issuedAtMs: issuedAt, pushToken: "t", keys: nil
+                    )
+                    let der = try #require(Data(base64Encoded: body["signature"] as? String ?? ""))
+                    let signature = try P256.Signing.ECDSASignature(derRepresentation: der)
+                    return key.publicKey.isValidSignature(signature, for: message)
+                        ? HTTPResponse(status: 204, body: Data())
+                        : HTTPResponse(status: 401, body: Data(#"{"error":"device_authentication_failed"}"#.utf8))
+                }
+                #expect(await model.checkPairing(on: server))
+                #expect(sealed == (readable ? [true, false] : [true]))
+                #expect(model.accounts == [old])
+                #expect(model.pendingPairings.isEmpty == readable)
+                #expect(DeviceSigningKey.exists("old"))
+                #expect(DeviceSigningKey.exists("new") != readable)
+                #expect((model.pairingStatus(on: server) == nil) == readable)
+            }
+        }
+
         /// Paired before KyAuth saved whose account it is.
         @Test func anOldPairingWithoutAnAccountIsConfirmedToo() async throws {
             defer { Self.clean() }

@@ -63,6 +63,8 @@ final class AppModel {
     private var replacementAnswer: CheckedContinuation<Bool, Never>?
     /// Sends the registration; tests record it.
     var pairingClient = PairingClient()
+    /// Moves pushes to a new address and asks which key the server holds; tests answer it.
+    var refreshClient = PushRefreshClient()
     /// Face ID or the passcode, before a check; tests stand in for it.
     var evaluatePresence: (String) async throws -> LAContext = { try await UserPresence.evaluate(reason: $0) }
     /// Bumped by unpair and erase, so a pairing still in flight cannot save itself afterwards.
@@ -590,16 +592,21 @@ final class AppModel {
             defer { context.invalidate() }
             await settlePairing(on: serverUrl, pushToken: token, since: before) { candidate in
                 let issuedAt = Int64(Date().timeIntervalSince1970 * 1000)
-                guard let keys = try? PushKeyStore.load(candidate.id),
-                      let message = try? PushRefreshClient.message(
-                          serverUrl: candidate.serverUrl, deviceId: candidate.deviceId, issuedAtMs: issuedAt, pushToken: token, keys: keys
-                      ),
-                      let signature = try? DeviceSigningKey.sign(message, pairing: candidate.id, context: context)
-                else { return .unknown }
-                return await PushRefreshClient().ask(
-                    serverUrl: candidate.serverUrl, deviceId: candidate.deviceId,
-                    pushToken: token, keys: keys, issuedAtMs: issuedAt, signature: signature.derRepresentation
-                )
+                do {
+                    // nil is an old pairing made without push keys, which can still be the one the server
+                    // holds. `try?` would make a failed read look the same.
+                    let keys = try PushKeyStore.load(candidate.id)
+                    let message = try PushRefreshClient.message(
+                        serverUrl: candidate.serverUrl, deviceId: candidate.deviceId, issuedAtMs: issuedAt, pushToken: token, keys: keys
+                    )
+                    let signature = try DeviceSigningKey.sign(message, pairing: candidate.id, context: context)
+                    return await refreshClient.ask(
+                        serverUrl: candidate.serverUrl, deviceId: candidate.deviceId,
+                        pushToken: token, keys: keys, issuedAtMs: issuedAt, signature: signature.derRepresentation
+                    )
+                } catch {
+                    return .unknown
+                }
             }
             return true
         } catch UserPresenceError.cancelled {
@@ -751,7 +758,7 @@ final class AppModel {
                 serverUrl: account.serverUrl, deviceId: account.deviceId, issuedAtMs: issuedAt, pushToken: token, keys: keys
             )
             let signature = try await signWithDeviceKey(message, pairing: account.id, reason: "Reconnect sign-in requests from \(account.host)")
-            try await PushRefreshClient().refresh(
+            try await refreshClient.refresh(
                 serverUrl: account.serverUrl, deviceId: account.deviceId,
                 pushToken: token, keys: keys, issuedAtMs: issuedAt, signature: signature.derRepresentation
             )

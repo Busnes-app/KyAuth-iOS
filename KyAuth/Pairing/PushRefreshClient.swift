@@ -8,7 +8,8 @@ struct PushRefreshClient {
     /// KyIdentity's relay transport. It covers APNs: the relay routes by the device's platform.
     static let transport = "fcm"
 
-    var http = HTTPClient.shared
+    /// Tests answer in its place.
+    var http: (URL, Data) async throws -> HTTPResponse = { try await HTTPClient.shared.send("PUT", $0, body: $1) }
 
     func refresh(
         serverUrl: String, deviceId: String, pushToken: String, keys: PushKeys?, issuedAtMs: Int64, signature: Data
@@ -37,7 +38,7 @@ struct PushRefreshClient {
         let body = try JSONSerialization.data(withJSONObject: Self.requestBody(
             pushToken: pushToken, keys: keys, issuedAtMs: issuedAtMs, signature: signature
         ), options: [.sortedKeys])
-        return try await http.send("PUT", url, body: body)
+        return try await http(url, body)
     }
 
     /// The exact bytes the device key signs to move this device's pushes. The push keys are re-sent
