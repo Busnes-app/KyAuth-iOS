@@ -892,17 +892,12 @@ final class AppModel {
             notice = "Enter the two-digit number shown on the sign-in screen."
             return
         }
-        // Which key the server holds is settled first: only that one can answer. During a pairing nobody can
-        // know it, and a Face ID prompt minutes after the tap would be one nobody expects.
-        func pairingFirst() -> Bool {
-            guard isPairing, canCheckPairing(on: challenge.serverUrl) else { return false }
-            notice = "Finish pairing first, then answer the request."
-            return true
-        }
-        guard !pairingFirst() else { return }
+        // Which key the server holds is settled first: only that one can answer.
         if canCheckPairing(on: challenge.serverUrl) {
             let check = await checkPairing(on: challenge.serverUrl)
-            guard !pairingFirst() else { return }
+            // During a pairing the check did nothing. Unlike a sign-on this does not wait: a Face ID prompt
+            // minutes after the tap would be one nobody expects.
+            guard !isPairing else { return notice = "Finish pairing first, then answer the request." }
             guard check != .cancelled else { return }
             if check == .refused || account(challenge.pairingId) == nil, let status = pairingStatus(on: challenge.serverUrl) { notice = status }
             guard check != .refused else { return }
