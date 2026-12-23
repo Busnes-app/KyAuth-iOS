@@ -10,8 +10,17 @@ struct PairingClient {
     static let unverifiedReply = "The server's pairing reply could not be verified."
     static let wrongAccount = "The server's reply does not name the account the pairing code is for, so the new pairing was not saved."
 
-    var http = HTTPClient.shared
+    /// A lost answer is asked for again once, no later than this after the first request.
+    static let retryWindow: Duration = .seconds(90)
 
+    var send: (URL, Data, [String: String]) async throws -> HTTPResponse = { url, body, headers in
+        try await HTTPClient.shared.send("POST", url, body: body, headers: headers)
+    }
+    var pause: () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
+    /// Only runs forward, also while the phone sleeps, whatever its date is set to.
+    var now: () -> ContinuousClock.Instant = { .now }
+
+    /// `stillWanted` throws once the pairing was given up; nothing more is sent then.
     func register(
         pairing: QrPairing,
         deviceName: String,
@@ -20,7 +29,8 @@ struct PairingClient {
         pushKeys: PushKeys,
         publicKey: String,
         appAttest: AppAttestation?,
-        pairingId: String
+        pairingId: String,
+        stillWanted: @MainActor () throws -> Void = {}
     ) async throws -> PairedAccount {
         let endpoint = try PairingEndpoint.validatedRegistrationUrl(pairing.serverUrl, pairing.registrationUrl)
         let proof = try PairingProof(pairing)
@@ -30,16 +40,43 @@ struct PairingClient {
             pushToken: pushToken, pushKeys: pushKeys, publicKey: publicKey, appAttest: appAttest
         ))
         let headers = proof.map { [PairingProof.header: $0.request(body)] } ?? [:]
-        let response: HTTPResponse
-        do {
-            response = try await http.send("POST", endpoint, body: body, headers: headers)
-        } catch {
-            throw PairingError.unconfirmed(error.localizedDescription)
+        let started = now()
+        var response = await answer(endpoint, body, headers)
+        var isRetry = false
+        if case .failure = response {
+            do {
+                try await pause()
+                try await stillWanted()
+            } catch {
+                throw PairingError.unconfirmed(error.localizedDescription)
+            }
+            if now() - started <= Self.retryWindow {
+                // The same bytes: the same key, identifier and code, so the server can answer as it did.
+                response = await answer(endpoint, body, headers)
+                isRetry = true
+            }
         }
-        let json = try Self.acceptedReply(response, proof: proof, request: body)
+        let json: [String: Any]
+        do {
+            json = try Self.acceptedReply(try response.get(), proof: proof, request: body)
+        } catch PairingError.invalid(let message) where isRetry {
+            // The first request may still have paired this phone, if the code ended before the second.
+            throw PairingError.unconfirmed(message)
+        }
         var account = try Self.parseRegistration(json, pairing: pairing, deviceName: deviceName, attested: appAttest != nil)
         account.id = pairingId
         return account
+    }
+
+    /// No connection, a timeout, or a gateway speaking for a server that did not: no answer.
+    private func answer(_ url: URL, _ body: Data, _ headers: [String: String]) async -> Result<HTTPResponse, PairingError> {
+        do {
+            let response = try await send(url, body, headers)
+            guard [502, 503, 504].contains(response.status) else { return .success(response) }
+            return .failure(.unconfirmed(response.errorText ?? "Pairing failed (\(response.status))"))
+        } catch {
+            return .failure(.unconfirmed(error.localizedDescription))
+        }
     }
 
     /// The reply's JSON, read only after a proof pairing's reply proof checks out. Only a refusal in

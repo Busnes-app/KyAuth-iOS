@@ -11,9 +11,6 @@ struct PairedAccount: Codable, Equatable, Identifiable {
     var attestedLevel: String = "none"
     /// An `AttestationReason` value; empty when attested.
     var attestationReason: String = ""
-    /// Pairing again ended without a clear answer, so the server may know only a key this phone no
-    /// longer has. Shown until the pairing is replaced or the server accepts its signature.
-    var mayHaveStopped: Bool = false
     /// Names this pairing's Keychain items on this phone. Never sent to a server.
     var id: String = PairingItem.legacyId
 
@@ -38,7 +35,6 @@ extension PairedAccount {
             canSignOn: try values.decode(Bool.self, forKey: .canSignOn),
             attestedLevel: try values.decode(String.self, forKey: .attestedLevel),
             attestationReason: try values.decode(String.self, forKey: .attestationReason),
-            mayHaveStopped: try values.decodeIfPresent(Bool.self, forKey: .mayHaveStopped) ?? false,
             id: try values.decodeIfPresent(String.self, forKey: .id) ?? PairingItem.legacyId
         )
     }
@@ -82,8 +78,8 @@ enum PairingStore {
 
     /// The id a new pairing uses, also when it replaces one: its keys stay beside the old ones until it
     /// is saved. The original names while they are free, else a new one.
-    static func newId(in accounts: [PairedAccount]) -> String {
-        accounts.contains { $0.id == PairingItem.legacyId } ? UUID().uuidString.lowercased() : PairingItem.legacyId
+    static func newId(in accounts: [PairedAccount], pending: [PendingPairing] = []) -> String {
+        (accounts.map(\.id) + pending.map(\.id)).contains(PairingItem.legacyId) ? UUID().uuidString.lowercased() : PairingItem.legacyId
     }
 
     /// This phone's identifier at `serverUrl`. KyIdentity upserts a re-pairing on (user,
@@ -118,11 +114,11 @@ enum PairingStore {
         do { return try JSONDecoder().decode(type, from: data) } catch { throw PairingStoreError.unreadable }
     }
 
-    /// Deletes keys and requests whose pairing is not in the list, left when KyAuth was ended while
+    /// Deletes keys and requests whose pairing is in neither list, left when KyAuth was ended while
     /// pairing or unpairing. A list that cannot be read deletes nothing. Launch only: a pairing in
     /// progress has keys before it is in the list.
     static func removeOrphans() {
-        guard let ids = try? accounts().map(\.id) else { return }
+        guard let ids = try? accounts().map(\.id) + PendingPairingStore.all().map(\.id) else { return }
         PairingItem.orphans(in: Keychain.accounts(), keeping: ids).forEach(Keychain.delete)
     }
 

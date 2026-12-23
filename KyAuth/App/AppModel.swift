@@ -23,6 +23,11 @@ final class AppModel {
     private(set) var vaultError: String?
     /// The paired servers, at most one pairing per server.
     private(set) var accounts: [PairedAccount]
+    /// Registrations whose outcome is not known yet, newest first.
+    private(set) var pendingPairings: [PendingPairing] = []
+    /// What the last check of a server's unconfirmed pairing found, by server origin, until the next one.
+    private(set) var pairingStatus: [String: String] = [:]
+    private var checkedPairingsAtStart = false
     /// Why the saved pairings could not be read. `accounts` is then empty, which does not mean unpaired.
     private(set) var pairingsError: String?
     private(set) var pendingChallenge: MfaChallenge?
@@ -79,10 +84,12 @@ final class AppModel {
     private var copiedChangeCount: Int?
 
     var isPaired: Bool { !accounts.isEmpty }
+    /// Nothing is paired, and nothing is waiting to be confirmed.
+    var isUnpaired: Bool { accounts.isEmpty && pendingPairings.isEmpty }
     func account(_ pairingId: String) -> PairedAccount? { accounts.first { $0.id == pairingId } }
     /// A fresh, unpaired install has nothing to unlock, so the lock screen waits for a tap; this also
     /// leaves Try Demo reachable without a passcode prompt in the way.
-    var promptsUnlockOnLaunch: Bool { isPaired || TotpVault.standard.exists }
+    var promptsUnlockOnLaunch: Bool { !isUnpaired || TotpVault.standard.exists }
     var needsPushRefresh: Bool { accounts.contains { pushState.needsRefresh($0.id) } }
 
     /// The App Group exchange; tests point it at a temporary directory.
@@ -109,6 +116,8 @@ final class AppModel {
     private func loadPairings() {
         do {
             accounts = try PairingStore.accounts()
+            // One that was confirmed just before KyAuth ended is a pairing already.
+            pendingPairings = try PendingPairingStore.all().filter { account($0.id) == nil }
             pairingsError = nil
         } catch {
             pairingsError = error.localizedDescription
@@ -214,6 +223,7 @@ final class AppModel {
         lockState = .unlocked
         idleLock.reset()
         recordActivity()
+        if !pendingPairings.isEmpty { Task { await checkPairingsAtStart() } }
     }
 
     /// Clears codes, the vault key and anything copied, ends the demo, and closes every open form.
@@ -376,7 +386,8 @@ final class AppModel {
         guard UserPresence.deviceHasPasscode else { throw UserPresenceError.noPasscode }
         // Read again: a list that could not be read must not be replaced by this one pairing.
         accounts = try PairingStore.accounts()
-        let id = PairingStore.newId(in: accounts)
+        pendingPairings = try PendingPairingStore.all().filter { account($0.id) == nil }
+        let id = PairingStore.newId(in: accounts, pending: pendingPairings)
         let deviceIdentifier = try PairingStore.deviceIdentifier(for: pairing.serverUrl)
         do {
             let publicKey = try DeviceSigningKey.regenerate(id).base64EncodedString()
@@ -385,7 +396,15 @@ final class AppModel {
             try PushKeyStore.save(pushKeys, id)
             let attestation = await AppAttestor.attest(credential: pairing.credential, publicKey: publicKey)
             try stillWanted()
-            try await replacePairing(on: pairing.serverUrl, pushToken: pushToken, stillWanted: stillWanted) {
+            let userId = pairing.userId?.trimmedNonBlank ?? ""
+            // The server keeps a device's ID when the same person pairs it again.
+            let known = accounts.first { $0.isOn(pairing.serverUrl) && $0.userId == userId }?.deviceId
+                ?? pending(on: pairing.serverUrl).first { $0.userId == userId && $0.deviceId != nil }?.deviceId
+            let pending = PendingPairing(
+                id: id, serverUrl: pairing.serverUrl.trimmingTrailingSlashes(), userId: userId,
+                username: pairing.username?.trimmedNonBlank, deviceName: deviceName, deviceId: known
+            )
+            try await replacePairing(pending, pushToken: pushToken, stillWanted: stillWanted) {
                 try await PairingClient().register(
                     pairing: pairing,
                     deviceName: deviceName,
@@ -394,56 +413,192 @@ final class AppModel {
                     pushKeys: pushKeys,
                     publicKey: publicKey,
                     appAttest: attestation,
-                    pairingId: id
+                    pairingId: id,
+                    stillWanted: stillWanted
                 )
             }
             pairingDraft = nil
             resumePairing = false
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         } catch {
-            DeviceSigningKey.delete(id)
-            PushKeyStore.delete(id)
+            // An unconfirmed pairing keeps its keys: the server may hold them.
+            if !pendingPairings.contains(where: { $0.id == id }) { deleteItems(id) }
             throw error
         }
     }
 
-    static let mayHaveStopped = "The existing pairing was kept, but it may no longer work. If sign-in requests stop arriving, pair again."
-
-    /// Registers, saves the new pairing in place of this server's old one, then deletes the old one's keys.
-    /// A failure never removes the old pairing. Unless the server refused outright it may know only the new
-    /// key by then, so the old pairing is marked and the error says so.
+    /// Registers and saves the new pairing in place of everything this server had. `pending` is saved before
+    /// the request goes out, so its keys outlive an unclear answer and an ended app; only a clear refusal
+    /// drops it. The old pairing is never touched by a failure.
     func replacePairing(
-        on serverUrl: String, pushToken: String,
+        _ pending: PendingPairing, pushToken: String,
         stillWanted: () throws -> Void = {}, register: () async throws -> PairedAccount
     ) async throws {
-        let old = accounts.first { $0.isOn(serverUrl) }
-        let paired: PairedAccount
+        try savePending([pending] + pendingPairings)
         do {
-            paired = try await register()
+            let paired = try await register()
             do {
                 try stillWanted()
-                try PairingStore.save(paired)
+                try adopt(paired, pushToken: pushToken)
             } catch {
+                learnDeviceId(paired.deviceId, for: pending.id)
                 throw PairingError.unconfirmed(error.localizedDescription)
             }
         } catch PairingError.unconfirmed(let message) {
-            guard let old, account(old.id) != nil else { throw PairingError.unconfirmed(message) }
-            setMayHaveStopped(true, old.id)
-            throw PairingError.unconfirmed("\(message) \(Self.mayHaveStopped)")
+            // Erased meanwhile: nothing is left to confirm.
+            guard let kept = pendingPairings.first(where: { $0.id == pending.id }) else { throw PairingError.unconfirmed(message) }
+            throw PairingError.unconfirmed("\(message) \(Self.unconfirmedText(kept))")
+        } catch {
+            try? savePending(pendingPairings.filter { $0.id != pending.id })
+            throw error
         }
+    }
+
+    static func unconfirmedText(_ pending: PendingPairing) -> String {
+        pending.deviceId == nil
+            ? "This pairing is not confirmed yet. To finish, sign in to \(Brand.identityName) again, or pair with a new code."
+            : "This pairing is not confirmed yet. \(Brand.name) keeps the old one too and checks with the server which one works."
+    }
+
+    // MARK: - Unconfirmed pairings
+
+    func pending(on serverUrl: String) -> [PendingPairing] {
+        pendingPairings.filter { $0.account(deviceId: "").isOn(serverUrl) }
+    }
+
+    private func savePending(_ pending: [PendingPairing]) throws {
+        try PendingPairingStore.save(pending)
+        pendingPairings = pending
+    }
+
+    /// Saves `paired` over whatever this server had, then drops the other keys. `replaced` limits which
+    /// unconfirmed pairings go with it.
+    private func adopt(_ paired: PairedAccount, pushToken: String, replaced: (PendingPairing) -> Bool = { _ in true }) throws {
+        let old = accounts.first { $0.isOn(paired.serverUrl) }
+        try PairingStore.save(paired)
         accounts = PairingStore.replacing(paired, in: accounts)
         PushStore.update { $0.registeredTokens[paired.id] = pushToken }
-        if let old { deleteItems(old.id) }
+        let done = pending(on: paired.serverUrl).filter { $0.id == paired.id || replaced($0) }
+        dropPending(done, keeping: paired.id)
+        if let old, old.id != paired.id { deleteItems(old.id) }
         pushState = PushStore.load()
+        pairingStatus[Self.originKey(paired.serverUrl)] = nil
         reloadPendingChallenge()
     }
 
-    /// Off once the server accepted this pairing's signature. A failed save leaves the mark for next time.
-    private func setMayHaveStopped(_ value: Bool, _ id: String) {
-        guard var updated = account(id), updated.mayHaveStopped != value else { return }
-        updated.mayHaveStopped = value
-        accounts = PairingStore.replacing(updated, in: accounts)
-        try? PairingStore.save(updated)
+    /// The list first, then the keys: if KyAuth ends in between, the next launch removes them.
+    private func dropPending(_ gone: [PendingPairing], keeping keptId: String? = nil) {
+        guard !gone.isEmpty else { return }
+        let left = pendingPairings.filter { one in !gone.contains { $0.id == one.id } }
+        guard (try? savePending(left)) != nil else { return }
+        for one in gone where one.id != keptId { deleteItems(one.id) }
+    }
+
+    /// The person gives up an unconfirmed pairing.
+    func removePending(_ pending: PendingPairing) {
+        pairingGeneration += 1
+        dropPending([pending])
+        if self.pending(on: pending.serverUrl).isEmpty { pairingStatus[Self.originKey(pending.serverUrl)] = nil }
+        if pendingPairings.contains(pending) { notice = "The pairing could not be removed. Try again." }
+        reloadPendingChallenge()
+    }
+
+    private func learnDeviceId(_ deviceId: String, for id: String) {
+        guard let index = pendingPairings.firstIndex(where: { $0.id == id }), pendingPairings[index].deviceId != deviceId else { return }
+        var updated = pendingPairings
+        updated[index].deviceId = deviceId
+        pendingPairings = updated
+        try? PendingPairingStore.save(updated)
+    }
+
+    private static func originKey(_ serverUrl: String) -> String { (try? MfaMessage.origin(serverUrl)) ?? serverUrl }
+
+    func pairingStatus(on serverUrl: String) -> String? { pairingStatus[Self.originKey(serverUrl)] }
+
+    func canCheckPairing(on serverUrl: String) -> Bool { pending(on: serverUrl).contains { $0.deviceId != nil } }
+
+    /// Once per launch, after the first unlock.
+    private func checkPairingsAtStart() async {
+        guard !checkedPairingsAtStart, !isDemo else { return }
+        checkedPairingsAtStart = true
+        for server in Set(pendingPairings.map(\.serverUrl)) where canCheckPairing(on: server) {
+            guard await checkPairing(on: server) else { return }
+        }
+    }
+
+    /// Asks the server which key it holds, with one Face ID / passcode check for all of this server's keys.
+    /// False when the person cancelled.
+    @discardableResult
+    func checkPairing(on serverUrl: String) async -> Bool {
+        guard !isPairing, canCheckPairing(on: serverUrl) else { return true }
+        guard let token = pushState.latestToken else {
+            pairingStatus[Self.originKey(serverUrl)] = "Apple Push has not answered yet. Try again in a moment."
+            return true
+        }
+        do {
+            let context = try await UserPresence.evaluate(reason: "Check the pairing with \(MfaMessage.host(serverUrl))")
+            defer { context.invalidate() }
+            await settlePairing(on: serverUrl, pushToken: token) { candidate in
+                let issuedAt = Int64(Date().timeIntervalSince1970 * 1000)
+                guard let keys = try? PushKeyStore.load(candidate.id),
+                      let message = try? PushRefreshClient.message(
+                          serverUrl: candidate.serverUrl, deviceId: candidate.deviceId, issuedAtMs: issuedAt, pushToken: token, keys: keys
+                      ),
+                      let signature = try? DeviceSigningKey.sign(message, pairing: candidate.id, context: context)
+                else { return .unknown }
+                return await PushRefreshClient().ask(
+                    serverUrl: candidate.serverUrl, deviceId: candidate.deviceId,
+                    pushToken: token, keys: keys, issuedAtMs: issuedAt, signature: signature.derRepresentation
+                )
+            }
+            return true
+        } catch UserPresenceError.cancelled {
+            return false
+        } catch {
+            pairingStatus[Self.originKey(serverUrl)] = error.localizedDescription
+            return true
+        }
+    }
+
+    /// The newest key first. A key is deleted only once the server accepted another one, or refused a first
+    /// pairing under the device ID the server itself named.
+    func settlePairing(on serverUrl: String, pushToken: String, ask: (PairedAccount) async -> KeyAnswer) async {
+        let origin = Self.originKey(serverUrl)
+        let asked = pending(on: serverUrl).filter { $0.deviceId != nil }
+        guard !asked.isEmpty else { return }
+        // The old pairing is the same device at the server only under the same ID: another person's is not.
+        let old = accounts.first { one in one.isOn(serverUrl) && asked.contains { $0.deviceId == one.deviceId } }
+        for candidate in asked.map({ $0.account(deviceId: $0.deviceId ?? "") }) + (old.map { [$0] } ?? []) {
+            let answer = await ask(candidate)
+            // Removed, erased or paired again while the question was out.
+            guard asked.allSatisfy(pendingPairings.contains) else { return }
+            switch answer {
+            case .held:
+                do {
+                    // The server holds one key per device, so the others for this one are not it. A pairing from an
+                    // old version may name no account.
+                    try adopt(candidate, pushToken: pushToken) { $0.deviceId == candidate.deviceId || $0.userId == candidate.userId }
+                    notice = "Paired with \(Brand.identityName)"
+                } catch {
+                    pairingStatus[origin] = error.localizedDescription
+                }
+                return
+            case .notHeld:
+                continue
+            case .clockOff:
+                pairingStatus[origin] = "This device's clock is off by more than five minutes. Set it in the Settings app, then check again."
+                return
+            case .unknown:
+                pairingStatus[origin] = "The server gave no clear answer. Nothing was changed. Try again later."
+                return
+            }
+        }
+        if old != nil {
+            pairingStatus[origin] = "This device is no longer paired with \(MfaMessage.host(serverUrl)). Pair again, or remove the pairing."
+        } else {
+            dropPending(asked)
+            notice = "This device is not paired with \(MfaMessage.host(serverUrl)). Pair again."
+        }
     }
 
     nonisolated static let pushTokenTimeout: Duration = .seconds(15)
@@ -518,7 +673,15 @@ final class AppModel {
     /// pairing's device key, so one prompt, each. A cancelled prompt ends it.
     func reconnectPush() async {
         for account in accounts where pushState.needsRefresh(account.id) {
-            guard await reconnectPush(account) else { return }
+            if canCheckPairing(on: account.serverUrl) {
+                guard await checkPairing(on: account.serverUrl) else { return }
+                if let status = pairingStatus(on: account.serverUrl) {
+                    notice = status
+                    return
+                }
+            } else {
+                guard await reconnectPush(account) else { return }
+            }
         }
         notice = "Sign-in requests reconnected"
     }
@@ -540,7 +703,6 @@ final class AppModel {
             if self.account(account.id)?.deviceId == account.deviceId {
                 PushStore.update { $0.registeredTokens[account.id] = token }
                 pushState = PushStore.load()
-                setMayHaveStopped(false, account.id)
             }
             return true
         } catch UserPresenceError.cancelled {
@@ -555,7 +717,9 @@ final class AppModel {
     /// against that same pairing, save, show. Another server's request never takes over the card on
     /// screen, unless the user tapped its notification (`opened`).
     func handlePush(_ userInfo: [AnyHashable: Any], opened: Bool = false) {
-        let matches = accounts.compactMap { account -> MfaChallenge? in
+        learnDeviceIds(from: userInfo)
+        let holders = accounts + pendingPairings.compactMap { one in one.deviceId.map(one.account) }
+        let matches = holders.compactMap { account -> MfaChallenge? in
             guard let fields = try? PushPayload.fields(userInfo, keys: PushKeyStore.load(account.id)),
                   fields["type"] as? String == "mfa_challenge"
             else { return nil }
@@ -567,9 +731,23 @@ final class AppModel {
         reloadPendingChallenge(preferring: opened ? challenge.pairingId : nil)
     }
 
+    /// A first pairing never heard its device ID: a message sealed to its own push keys names it, because
+    /// only the server was sent them. An unsealed message, or one for another person, teaches nothing.
+    private func learnDeviceIds(from userInfo: [AnyHashable: Any]) {
+        for one in pendingPairings {
+            guard let stored = try? PushKeyStore.load(one.id),
+                  let fields = try? PushPayload.fields(userInfo, keys: stored),
+                  fields["type"] as? String == "mfa_challenge",
+                  (fields["deviceUserId"] as? String)?.trimmedNonBlank == one.userId,
+                  let deviceId = (fields["deviceId"] as? String)?.trimmedNonBlank
+            else { continue }
+            learnDeviceId(deviceId, for: one.id)
+        }
+    }
+
     private func reloadPendingChallenge(preferring pairingId: String? = nil) {
         guard !isDemo else { return }
-        pendingChallenge = MfaChallengeStore.next(for: accounts, preferring: pairingId ?? pendingChallenge?.pairingId)
+        pendingChallenge = MfaChallengeStore.next(for: accounts.map(\.id) + pendingPairings.map(\.id), preferring: pairingId ?? pendingChallenge?.pairingId)
     }
 
     /// Saves every delivered request, oldest first so each pairing keeps its newest, then takes the
@@ -594,13 +772,18 @@ final class AppModel {
     /// Approve needs the two digits the browser shows; a wrong number is a denial at the server.
     func answer(_ challenge: MfaChallenge, approve: Bool, digits: String) async {
         if isDemo { return answerDemo(challenge, approve: approve, digits: digits) }
-        guard let account = account(challenge.pairingId),
-              MfaChallengeStore.load(account.id)?.challengeId == challenge.challengeId
-        else { return reloadPendingChallenge() }
         if approve && !MfaMessage.isTwoDigits(digits) {
             notice = "Enter the two-digit number shown on the sign-in screen."
             return
         }
+        // Which key the server holds is settled first: only that one can answer.
+        if canCheckPairing(on: challenge.serverUrl) {
+            guard await checkPairing(on: challenge.serverUrl) else { return }
+            if account(challenge.pairingId) == nil, let status = pairingStatus(on: challenge.serverUrl) { notice = status }
+        }
+        guard let account = account(challenge.pairingId),
+              MfaChallengeStore.load(account.id)?.challengeId == challenge.challengeId
+        else { return reloadPendingChallenge() }
         guard let userId = account.userId else {
             notice = "This pairing has no account; pair \(Brand.name) again."
             return
@@ -620,7 +803,6 @@ final class AppModel {
             )
             switch result {
             case .success(let approved):
-                if self.account(account.id)?.deviceId == account.deviceId { setMayHaveStopped(false, account.id) }
                 await takeDeliveredPushes()
                 MfaChallengeStore.clear(challenge)
                 reloadPendingChallenge()
@@ -644,7 +826,7 @@ final class AppModel {
 
     /// Opens the codes screen without Face ID, the vault or a pairing. A paired phone never runs it.
     func startDemo() {
-        guard !isPaired, signOnRequest == nil else { return }
+        guard isUnpaired, signOnRequest == nil else { return }
         lock()
         pairingDraft = nil
         resumePairing = false
@@ -713,7 +895,13 @@ final class AppModel {
     }
 
     func approveSignOn(now: Date = Date()) async {
-        guard let request = signOnRequest, let account = account(request.pairingId), let userId = account.userId else { return }
+        if let request = signOnRequest, canCheckPairing(on: request.issuer) {
+            guard await checkPairing(on: request.issuer) else { return cancelSignOn() }
+        }
+        // By server: confirming a newer pairing just now gave it another id.
+        guard let request = signOnRequest, let account = account(request.pairingId) ?? accounts.first(where: { $0.isOn(request.issuer) }),
+              let userId = account.userId
+        else { return }
         // Its consumer stopped waiting: an ID token for it would be thrown away.
         if now.timeIntervalSince(request.createdAt) > Self.consumerWait {
             let expired = SignOnRefusal.expired.errorDescription ?? ""
@@ -741,7 +929,6 @@ final class AppModel {
             switch await TokenClient().redeem(serverUrl: account.serverUrl, clientId: request.clientId, assertion: assertion) {
             case .success(let idToken):
                 // KyIdentity decides sign-on; the flag from pairing is only what Settings shows.
-                if self.account(account.id)?.deviceId == account.deviceId { setMayHaveStopped(false, account.id) }
                 if !account.canSignOn, var updated = self.account(account.id), updated.deviceId == account.deviceId {
                     updated.canSignOn = true
                     try? PairingStore.save(updated)
@@ -827,6 +1014,8 @@ final class AppModel {
         pairingDraft = nil
         resumePairing = false
         accounts = []
+        pendingPairings = []
+        pairingStatus = [:]
         pairingsError = nil
         pendingChallenge = nil
         pushState = PushState()

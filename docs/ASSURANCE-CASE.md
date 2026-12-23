@@ -101,6 +101,7 @@ passcode and holds the phone. iOS protections are the foundation this app builds
 | Undersized TLS authentication keys | Normal SecTrust evaluation plus actual-bit checks on every evaluated certificate/anchor; no weak-key override | `KyAuth/Networking/HTTPClient.swift` (`TransportPolicy`) |
 | Open redirect, response caching | URLSession refuses redirects; ephemeral session, no cookies, no URL cache | `KyAuth/Networking/HTTPClient.swift` |
 | Signed-message ambiguity | Every field of the signed answer is checked for the `\|` separator and the purpose against a fixed set | `MfaMessage.payload` |
+| Lockout, or a planted device ID, after a lost pairing answer | Old and new keys are kept until the server accepts one; a first pairing takes its device ID only from a push sealed to its own keys and naming the code's user | `KyAuth/Pairing/PendingPairing.swift`, `AppModel.settlePairing`, `AppModel.learnDeviceIds` |
 | Device key theft | Secure Enclave P-256, `.privateKeyUsage` and `.userPresence`, passcode required, replaced at every pairing | `KyAuth/Pairing/DeviceSigningKey.swift` |
 | Secrets at rest | Vault AES-256-GCM with a fixed associated-data label; key released only by user presence; file excluded from backup and written with complete file protection | `KyAuth/Totp/TotpVault.swift` |
 | Secrets restored to another device or reinstall | Keychain items `ThisDeviceOnly` and non-synchronizable; a fresh install deletes leftovers | `Shared/Keychain.swift`, `KyAuth/Security/LocalWipe.swift` |

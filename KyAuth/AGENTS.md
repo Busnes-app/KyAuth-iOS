@@ -11,7 +11,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - `App/`: `KyAuthApp` (scene phase, URL handling), `AppDelegate` (APNs, notifications), `AppModel`
   (all state and workflows; views only call it), `DemoMode` (App Store review demo data).
 - `Pairing/`: QR/link parsing, endpoint validation, `ManualPairing` (typed and store-review codes,
-  Krotri's server addresses), `PairingClient`, `PairingStore`,
+  Krotri's server addresses), `PairingClient`, `PairingStore`, `PendingPairing`,
   `DeviceSigningKey` (Secure Enclave), `AppAttestor` + `AttestationReason`, `PushStore`,
   `PushRefreshClient`.
 - `Mfa/`: push parsing, the signed response message, the pending-request store, `MfaResponseClient`.
@@ -90,7 +90,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   server. A Keychain read error or a value that does not decode throws; it never reads as "no
   pairings", so a write cannot drop one. Settings then says so, and Erase all data is the way out.
   `Keychain.set` changes an item in place and adds only a missing one; never delete first. Launch
-  removes keys whose pairing is not in the list (`PairingStore.removeOrphans`), only after reading it.
+  removes keys whose pairing is in neither list, paired or pending (`PairingStore.removeOrphans`), only
+  after reading both.
 - A push is opened with one pairing's keys and parsed against that same pairing. One that fits two
   pairings (only an unsealed one can) is ignored. Requests are kept
   per pairing; another server's never replaces the card on screen unless its notification is tapped.
@@ -118,9 +119,19 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   failure never removes the old pairing. Only a 4xx in KyIdentity's own form (`error` and
   `error_description`) means nothing changed there. Every other failure after sending (`unconfirmed`:
   no answer, 5xx, a proxy's 4xx, an unverified reply, a reply not naming the code's account, a failed
-  save) marks the old pairing `mayHaveStopped`: the error and Settings say so until it is paired again
-  or the server accepts its signature. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
-- Every signature and every vault unlock takes exactly one Face ID / passcode check; the evaluated
+  save) leaves a `PendingPairing` with its keys beside the old pairing. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
+- Lost registration answer (contract: ky-launch `docs/kyauth/2026-12-22-device-registration-retry.md`):
+  no connection, a timeout or 502/503/504 sends the same bytes once more, at most 90 s after the first
+  request on `ContinuousClock`; any other status is an answer. Any 4xx to the retry is unclear, because
+  the first request may have paired the phone. The `PendingPairing` is saved before anything is sent.
+- Which key the server holds is asked with the signed push-address request, newest key first
+  (`AppModel.settlePairing`): once per launch after unlocking, before a sign-in answer or sign-on, and
+  from Settings. Never delete a key on an unclear answer: only after the server accepted another key,
+  after 401 `device_authentication_failed` on a pending pairing with no old one, or when the person
+  removes it. A first pairing learns its device ID only from a push sealed to its own keys that names
+  the code's user.
+- Every signature and every vault unlock takes exactly one Face ID / passcode check (one check covers
+  all keys asked about in one `checkPairing`); the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never
   touch the vault key, so they work while locked.
 - TOTP vault: AES-256-GCM file excluded from backup, key in a `.userPresence`,

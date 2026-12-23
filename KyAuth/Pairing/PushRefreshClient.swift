@@ -13,14 +13,31 @@ struct PushRefreshClient {
     func refresh(
         serverUrl: String, deviceId: String, pushToken: String, keys: PushKeys?, issuedAtMs: Int64, signature: Data
     ) async throws {
+        let response = try await send(
+            serverUrl: serverUrl, deviceId: deviceId, pushToken: pushToken, keys: keys, issuedAtMs: issuedAtMs, signature: signature
+        )
+        guard response.isSuccess else {
+            throw PairingError.invalid(response.errorText ?? "Reconnecting sign-in requests failed (\(response.status))")
+        }
+    }
+
+    /// Whether the server holds the key that signed this same request.
+    func ask(
+        serverUrl: String, deviceId: String, pushToken: String, keys: PushKeys?, issuedAtMs: Int64, signature: Data
+    ) async -> KeyAnswer {
+        (try? await send(
+            serverUrl: serverUrl, deviceId: deviceId, pushToken: pushToken, keys: keys, issuedAtMs: issuedAtMs, signature: signature
+        )).map(KeyAnswer.init) ?? .unknown
+    }
+
+    private func send(
+        serverUrl: String, deviceId: String, pushToken: String, keys: PushKeys?, issuedAtMs: Int64, signature: Data
+    ) async throws -> HTTPResponse {
         let url = try PairingEndpoint.pushTokenUrl(serverUrl, deviceId: deviceId)
         let body = try JSONSerialization.data(withJSONObject: Self.requestBody(
             pushToken: pushToken, keys: keys, issuedAtMs: issuedAtMs, signature: signature
         ), options: [.sortedKeys])
-        let response = try await http.send("PUT", url, body: body)
-        guard response.isSuccess else {
-            throw PairingError.invalid(response.errorText ?? "Reconnecting sign-in requests failed (\(response.status))")
-        }
+        return try await http.send("PUT", url, body: body)
     }
 
     /// The exact bytes the device key signs to move this device's pushes. The push keys are re-sent

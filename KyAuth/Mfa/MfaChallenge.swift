@@ -153,8 +153,8 @@ enum MfaChallengeStore {
 
     /// The request to show: `pairingId`'s, so another server's never takes the card over, else the one
     /// that expires first.
-    static func next(for accounts: [PairedAccount], preferring pairingId: String?) -> MfaChallenge? {
-        let pending = accounts.compactMap { load($0.id) }
+    static func next(for pairingIds: [String], preferring pairingId: String?) -> MfaChallenge? {
+        let pending = pairingIds.compactMap { load($0) }
         return pending.first { $0.pairingId == pairingId } ?? pending.min { $0.expiresAtEpochMs < $1.expiresAtEpochMs }
     }
 

@@ -73,7 +73,7 @@ struct VaultView: View {
                     } actions: {
                         Button("Scan QR Code") { sheet = .scan }
                             .themedProminentButton()
-                        if !model.isPaired && !model.isDemo {
+                        if model.isUnpaired && !model.isDemo {
                             Button("Explore the Demo") { model.startDemo() }
                         }
                     }
