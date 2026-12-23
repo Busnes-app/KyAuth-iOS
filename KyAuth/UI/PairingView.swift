@@ -4,7 +4,7 @@ import UIKit
 /// Pairs this phone with a KyIdentity server from its 90-second QR code, a pasted pairing link, or the
 /// user ID and code shown beside the QR code. A typed code is for Krotri's own service unless the user
 /// turns on "Use my own server"; a QR code or link names its server itself. A code scanned in the Codes tab arrives as
-/// `scanned` and waits for a tap, since pairing replaces the device key. What the form holds lives in
+/// `scanned` and waits for a tap. What the form holds lives in
 /// `AppModel.pairingDraft`, so a lock (leaving KyAuth to copy a link) brings the form back after unlock.
 struct PairingView: View {
     var scanned: QrPairing?

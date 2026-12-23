@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 import Testing
 @testable import KyAuth
 
@@ -13,13 +14,14 @@ struct PairingListTests {
     let own = account("https://id.example.com", id: "second")
 
     @Test func onePairingPerServerAndTheFirstKeepsTheOriginalNames() {
-        #expect(PairingStore.id(for: "https://id.krotri.app", in: []) == PairingItem.legacyId)
-        // The same server, however it is written, is a re-pair of its own pairing.
-        #expect(PairingStore.id(for: "https://ID.example.com:443/", in: [krotri, own]) == "second")
-        let new = PairingStore.id(for: "https://third.example.com", in: [krotri, own])
+        #expect(PairingStore.newId(in: []) == PairingItem.legacyId)
+        let new = PairingStore.newId(in: [krotri, own])
         #expect(new != PairingItem.legacyId && new != "second")
         // The original names are reused once free.
-        #expect(PairingStore.id(for: "https://third.example.com", in: [own]) == PairingItem.legacyId)
+        #expect(PairingStore.newId(in: [own]) == PairingItem.legacyId)
+        // The same server, however it is written, is a re-pair of its own pairing.
+        let again = account("https://ID.example.com:443/", id: new)
+        #expect(PairingStore.replacing(again, in: [krotri, own]) == [krotri, again])
     }
 
     @Test func savingReplacesOnlyItsOwnServer() {
@@ -103,7 +105,7 @@ struct MultiServerKeychainTests {
     private static func clean() {
         for item in ["pairing", "pairings", "installation-id", "installation-ids"] { Keychain.delete(item) }
         for item in ["device-signing-key-v1", "mfa-challenge", "push-keys"] {
-            for id in [PairingItem.legacyId, "second"] { Keychain.delete(PairingItem.name(item, id)) }
+            for id in [PairingItem.legacyId, "second", "third"] { Keychain.delete(PairingItem.name(item, id)) }
         }
     }
 
@@ -165,6 +167,139 @@ struct MultiServerKeychainTests {
             #expect(DeviceSigningKey.exists("second"))
         }
         #expect(try Keychain.get(item) == broken)
+    }
+
+    /// 0.6.1's identifier, with its pairing and after an unpair.
+    @Test(arguments: [true, false])
+    func anUnreadableOldIdentifierIsKept(paired: Bool) throws {
+        defer { Self.clean() }
+        let broken = Data([0xff, 0xfe, 0xfd])
+        try Keychain.set(broken, for: "installation-id")
+        if paired { try KeychainCodable.save(account("https://id.example.com"), "pairing") }
+        #expect(throws: PairingStoreError.unreadable) { try PairingStore.deviceIdentifier(for: "https://id.example.com") }
+        #expect(try Keychain.get("installation-id") == broken)
+        #expect(Keychain.exists("pairing") == paired)
+        #expect(!Keychain.exists("pairings") && !Keychain.exists("installation-ids"))
+    }
+
+    /// Written as 0.6.1 wrote it: one item in the group shared with the extension.
+    @Test func rewritesAnOldPushKeyInTheSharedGroup() throws {
+        defer { Self.clean() }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Keychain.service,
+            kSecAttrAccount as String: "push-keys", kSecAttrSynchronizable as String: false,
+        ]
+        let old = PushKeys.generate(), new = PushKeys.generate()
+        #expect(SecItemAdd(query.merging([
+            kSecAttrAccessGroup as String: PushKeyStore.accessGroup, kSecValueData as String: old.stored,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]) { $1 } as CFDictionary, nil) == errSecSuccess)
+        #expect(try PushKeyStore.load(PairingItem.legacyId)?.stored == old.stored)
+        try PushKeyStore.save(new, PairingItem.legacyId)
+        #expect(try PushKeyStore.load(PairingItem.legacyId)?.stored == new.stored)
+        var found: AnyObject?
+        #expect(SecItemCopyMatching(query.merging([
+            kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll,
+        ]) { $1 } as CFDictionary, &found) == errSecSuccess)
+        let groups = (found as? [[String: Any]])?.map { $0[kSecAttrAccessGroup as String] as? String }
+        #expect(groups == [PushKeyStore.accessGroup])
+    }
+
+    private func saveKeys(_ id: String) throws {
+        try Keychain.set(Data([1]), for: PairingItem.name(PairingItem.deviceKey, id))
+        try PushKeyStore.save(.generate(), id)
+    }
+
+    /// What the phone holds when KyAuth ends just before or just after a pairing is saved.
+    @Test(arguments: [false, true])
+    func aPairingCutOffAroundItsSave(saved: Bool) throws {
+        defer { Self.clean() }
+        let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
+        try PairingStore.save(first)
+        try saveKeys(first.id)
+        try saveKeys(second.id)
+        if saved { try PairingStore.save(second) }
+        PairingStore.removeOrphans()
+        let model = AppModel(pushState: PushState(latestToken: "t", registeredTokens: [first.id: "t"]))
+        #expect(model.accounts == (saved ? [first, second] : [first]))
+        #expect(DeviceSigningKey.exists(first.id))
+        #expect(try PushKeyStore.load(first.id) != nil)
+        #expect(DeviceSigningKey.exists(second.id) == saved)
+        #expect(try (PushKeyStore.load(second.id) != nil) == saved)
+        // Its push token was not recorded yet, so KyAuth offers to reconnect.
+        #expect(model.needsPushRefresh == saved)
+    }
+
+    private func pairAgain(_ result: Result<PairedAccount, any Error>) async throws -> (model: AppModel, error: (any Error)?) {
+        let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
+        for one in [first, second] {
+            try PairingStore.save(one)
+            try saveKeys(one.id)
+        }
+        try saveKeys("third")
+        let model = AppModel(pushState: PushState())
+        do {
+            try await model.replacePairing(on: "https://id.example.com/", pushToken: "t") { try result.get() }
+            return (model, nil)
+        } catch {
+            return (model, error)
+        }
+    }
+
+    @Test func aRefusedReplyKeepsTheOldPairing() async throws {
+        defer { Self.clean() }
+        let (model, error) = try await pairAgain(.failure(PairingError.notPaired(PairingClient.wrongAccount)))
+        #expect(error as? PairingError == .notPaired(PairingClient.wrongAccount))
+        #expect(model.accounts.map(\.id) == [PairingItem.legacyId, "second"])
+        #expect(try PairingStore.accounts() == model.accounts)
+        #expect(DeviceSigningKey.exists("second"))
+        #expect(try PushKeyStore.load("second") != nil)
+    }
+
+    /// The server may know only the new key by then, so the old pairing would fail without a word.
+    @Test func anUnclearFailureRemovesTheOldPairing() async throws {
+        defer { Self.clean() }
+        let (model, error) = try await pairAgain(.failure(HTTPError.unreachable))
+        #expect(error != nil)
+        #expect(model.accounts.map(\.id) == [PairingItem.legacyId])
+        #expect(try PairingStore.accounts() == model.accounts)
+        #expect(!DeviceSigningKey.exists("second"))
+        #expect(DeviceSigningKey.exists(PairingItem.legacyId))
+    }
+
+    @Test func aNewPairingReplacesTheOldOneAndItsKeys() async throws {
+        defer { Self.clean() }
+        let (model, error) = try await pairAgain(.success(account("https://id.example.com", id: "third", device: "new")))
+        #expect(error == nil)
+        #expect(model.accounts.map(\.id) == [PairingItem.legacyId, "third"])
+        #expect(try PairingStore.accounts() == model.accounts)
+        #expect(!DeviceSigningKey.exists("second"))
+        #expect(try PushKeyStore.load("second") == nil)
+        #expect(DeviceSigningKey.exists("third"))
+        #expect(try PushKeyStore.load("third") != nil)
+    }
+
+    /// Unpairing deletes the keys first, then the record.
+    @Test(arguments: [false, true])
+    func anUnpairCutOffAroundItsSave(saved: Bool) throws {
+        defer { Self.clean() }
+        let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
+        for one in [first, second] {
+            try PairingStore.save(one)
+            try saveKeys(one.id)
+        }
+        DeviceSigningKey.delete(first.id)
+        PushKeyStore.delete(first.id)
+        if saved { try PairingStore.remove(first.id) }
+        PairingStore.removeOrphans()
+        let model = AppModel(pushState: PushState())
+        #expect(model.accounts == (saved ? [second] : [first, second]))
+        #expect(DeviceSigningKey.exists(second.id))
+        // The half-removed pairing can sign nothing, and can be unpaired again.
+        #expect(!DeviceSigningKey.exists(first.id))
+        model.unpair(first)
+        #expect(try PairingStore.accounts() == [second])
+        #expect(try PushKeyStore.load(second.id) != nil)
     }
 
     @Test func launchRemovesOnlyKeysWithoutAPairing() throws {
@@ -273,6 +408,13 @@ struct PushPurposeTests {
     @Test func plaintextIsReadOnlyWithoutKeys() {
         #expect(PushPayload.purpose(["purpose": "step_up"], keys: []) == "step_up")
         #expect(PushPayload.purpose(["purpose": "step_up"], keys: [.generate(), .generate()]) == nil)
+    }
+
+    /// The extension sees only the keys of the second pairing, so it cannot tell that a plaintext push is
+    /// for the first, which has none.
+    @Test func aStepUpToAPairingWithoutKeysIsNotCalledASignIn() {
+        let purpose = PushPayload.purpose(["type": "mfa_challenge", "purpose": "step_up"], keys: [.generate()])
+        #expect(PushPayload.alertTitle(purpose: purpose) == "New request")
     }
 }
 

@@ -8,6 +8,7 @@ private let levels: Set<String> = ["none", "appattest"]
 /// (`PairingProof`) instead of the token and needs a KyIdentity that supports it.
 struct PairingClient {
     static let unverifiedReply = "The server's pairing reply could not be verified."
+    static let wrongAccount = "The server's reply names a different account than the pairing code. Nothing was changed on this device."
 
     var http = HTTPClient.shared
 
@@ -39,7 +40,9 @@ struct PairingClient {
     /// The reply's JSON, read only after a proof pairing's reply proof checks out.
     static func acceptedReply(_ response: HTTPResponse, proof: PairingProof?, request: Data) throws -> [String: Any] {
         guard response.isSuccess else {
-            throw PairingError.invalid(response.errorText ?? "Pairing failed (\(response.status))")
+            let message = response.errorText ?? "Pairing failed (\(response.status))"
+            // A server error says nothing about whether the pairing was stored.
+            throw (400..<500).contains(response.status) ? PairingError.notPaired(message) : .invalid(message)
         }
         if let proof, !proof.acceptsReply(response.headers[PairingProof.header.lowercased()], request: request, response: response.body) {
             throw PairingError.invalid(unverifiedReply)
@@ -83,10 +86,14 @@ struct PairingClient {
         deviceName: String,
         attested: Bool
     ) throws -> PairedAccount {
+        let device = response["device"] as? [String: Any]
+        // KyIdentity answers with the account the code is for. Any other, or none, is never stored.
+        guard let userId = (device?["userId"] as? String)?.trimmedNonBlank, userId == pairing.userId?.trimmedNonBlank else {
+            throw PairingError.notPaired(wrongAccount)
+        }
         guard let deviceId = (response["deviceId"] as? String)?.trimmedNonBlank else {
             throw PairingError.invalid("\(Brand.identityName) did not return a device ID")
         }
-        let device = response["device"] as? [String: Any]
         let reported = device?["attestedLevel"] as? String
         let level = reported.flatMap { levels.contains($0) ? $0 : nil } ?? "none"
         return PairedAccount(
@@ -94,7 +101,7 @@ struct PairingClient {
             deviceId: deviceId,
             deviceName: deviceName.trimmingCharacters(in: .whitespacesAndNewlines),
             username: pairing.username,
-            userId: (device?["userId"] as? String)?.trimmedNonBlank ?? pairing.userId,
+            userId: userId,
             canSignOn: device?["canSignOn"] as? Bool ?? false,
             attestedLevel: level,
             attestationReason: AttestationReason.classify(

@@ -233,34 +233,45 @@ struct PairingClientTests {
 
     @Test func parsesRegistrationAndClassifiesAttestation() throws {
         let attested = try PairingClient.parseRegistration(
-            ["success": true, "deviceId": "d-1", "device": ["userId": "u-2", "canSignOn": true, "attestedLevel": "appattest"]],
+            ["success": true, "deviceId": "d-1", "device": ["userId": "u-1", "canSignOn": true, "attestedLevel": "appattest"]],
             pairing: pairing, deviceName: "iPhone", attested: true
         )
         #expect(attested.serverUrl == "https://id.example.com")
-        #expect(attested.userId == "u-2")
+        #expect(attested.userId == "u-1")
         #expect(attested.canSignOn)
         #expect(attested.attestedLevel == "appattest")
         #expect(attested.attestationReason == "")
 
         let silent = try PairingClient.parseRegistration(
-            ["success": true, "deviceId": "d-1", "device": [String: Any]()], pairing: pairing, deviceName: "iPhone", attested: true
+            ["success": true, "deviceId": "d-1", "device": ["userId": "u-1"]], pairing: pairing, deviceName: "iPhone", attested: true
         )
         #expect(silent.attestationReason == AttestationReason.serverUnsupported)
-        #expect(silent.userId == "u-1")
 
         let unavailable = try PairingClient.parseRegistration(
-            ["deviceId": "d", "device": ["attestedLevel": "none"]], pairing: pairing, deviceName: "i", attested: false
+            ["deviceId": "d", "device": ["userId": "u-1", "attestedLevel": "none"]], pairing: pairing, deviceName: "i", attested: false
         )
         #expect(unavailable.attestationReason == AttestationReason.appAttestUnavailable)
 
         let refused = try PairingClient.parseRegistration(
-            ["deviceId": "d", "device": ["attestedLevel": "strongbox"]], pairing: pairing, deviceName: "i", attested: true
+            ["deviceId": "d", "device": ["userId": "u-1", "attestedLevel": "strongbox"]], pairing: pairing, deviceName: "i", attested: true
         )
         #expect(refused.attestedLevel == "none")
         #expect(refused.attestationReason == AttestationReason.notAccepted)
 
         #expect(throws: PairingError.self) {
-            try PairingClient.parseRegistration(["success": true], pairing: pairing, deviceName: "i", attested: false)
+            try PairingClient.parseRegistration(["success": true, "device": ["userId": "u-1"]], pairing: pairing, deviceName: "i", attested: false)
+        }
+    }
+
+    /// The reply must name the account the pairing code is for.
+    @Test func aReplyForAnotherOrNoAccountIsRefused() {
+        let devices: [Any?] = [["userId": "u-2"], ["userId": "U-1"], ["userId": ""], ["userId": 1], [String: Any](), nil]
+        for device in devices {
+            var reply: [String: Any] = ["success": true, "deviceId": "d-1", "userId": "u-1"]
+            reply["device"] = device
+            #expect(throws: PairingError.notPaired(PairingClient.wrongAccount), "\(String(describing: device))") {
+                try PairingClient.parseRegistration(reply, pairing: pairing, deviceName: "i", attested: false)
+            }
         }
     }
 
@@ -336,8 +347,13 @@ struct PairingProofTests {
 
     @Test func refusalsKeepTheirMessage() throws {
         let refusal = answer(nil, body: Data(#"{"error":"registration_failed","error_description":"Invalid token"}"#.utf8), status: 400)
-        #expect(throws: PairingError.invalid("Invalid token")) {
+        #expect(throws: PairingError.notPaired("Invalid token")) {
             try PairingClient.acceptedReply(refusal, proof: try PairingProof(pairing), request: request)
+        }
+        // A server error does not say whether the pairing was stored.
+        let failure = answer(nil, body: Data(#"{"error":"server_error","error_description":"Try later"}"#.utf8), status: 500)
+        #expect(throws: PairingError.invalid("Try later")) {
+            try PairingClient.acceptedReply(failure, proof: try PairingProof(pairing), request: request)
         }
     }
 

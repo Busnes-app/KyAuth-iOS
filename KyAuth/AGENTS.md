@@ -57,7 +57,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   RFC 8291 `aes128gcm` body of the challenge JSON. A refresh re-sends the keys: one without them clears
   them on the server. A pairing with keys refuses plaintext pushes; only a pairing made before keys
   existed reads plaintext. Unpair, re-pair and erase delete the keys. Vectors: `PushCryptoTests`.
-- The extension rebuilds every alert from fixed text ("Sign-in request" or "Confirm a sensitive action",
+- The extension rebuilds every alert from fixed text ("Sign-in request", "Confirm a sensitive action", or "New request" when it cannot read the purpose,
   "Open Krotri Auth to review.", from `Brand.name`), never payload text or the username. It opens the payload only to choose
   the title; the app opens it again in `handlePush`, so nothing the extension writes is trusted.
 - App Attest grading: `docs/specs/2026-10-11-ios-app-attest.md`. Sign-on handoff:
@@ -114,7 +114,10 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   push keys only, KyIdentity's IDs in plaintext; sealed pushes carry none. Adding a use from another category, or for another reason,
   updates it in the same change, together with `Distribution/AppStore/app-privacy.md`.
 - Device key: Secure Enclave P-256, `.privateKeyUsage` + `.userPresence`, replaced at every pairing
-  (a failed re-pair leaves that server unpaired). A software key exists only in the simulator.
+  (`AppModel.replacePairing`: the new keys stay beside the old until the new pairing is saved. The
+  old pairing survives when the server answers that it paired nothing here: a 4xx, or a reply that does
+  not name the code's account, which is never stored. Any other failure removes it, since the server may
+  know only the new key). A software key exists only in the simulator.
 - Every signature and every vault unlock takes exactly one Face ID / passcode check; the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never
   touch the vault key, so they work while locked.
@@ -134,7 +137,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - A vault file whose key is gone (the passcode was removed) is never given a new key: it unlocks
   with no codes, saving disabled and the reason shown, so Erase all data stays reachable.
 - The Codes tab scanner (`ScannedCode`) adds `otpauth://` accounts and hands a KyIdentity pairing
-  code to `PairingView(scanned:)`, which pairs only after a tap (pairing replaces the device key).
+  code to `PairingView(scanned:)`, which pairs only after a tap.
 - The pairing form's contents (`AppModel.pairingDraft`, memory only) survive a lock, and the form
   reopens after unlock: pairing by link or by hand means leaving KyAuth. Pairing waits up to 15 s
   for an APNs token and fails with Apple Push's reason when it refuses. One pairing at a time

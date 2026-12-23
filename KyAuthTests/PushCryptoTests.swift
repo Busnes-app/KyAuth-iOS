@@ -107,7 +107,8 @@ struct PushPayloadTests {
     @Test func alertTextIsFixed() {
         #expect(PushPayload.alertTitle(purpose: "step_up") == "Confirm a sensitive action")
         #expect(PushPayload.alertTitle(purpose: "login") == "Sign-in request")
-        #expect(PushPayload.alertTitle(purpose: nil) == "Sign-in request")
+        #expect(PushPayload.alertTitle(purpose: nil) == "New request")
+        #expect(PushPayload.alertTitle(purpose: "other") == "New request")
         #expect(PushPayload.alertBody == "Open \(Brand.name) to review.")
     }
 }

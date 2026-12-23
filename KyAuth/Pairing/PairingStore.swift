@@ -65,7 +65,7 @@ enum PairingStore {
         guard let data = try Keychain.get(legacyPairingKey) else { return [] }
         let legacy = try decode(PairedAccount.self, data)
         // The list is written last: an interrupted migration runs again from the untouched original.
-        if let identifier = try Keychain.get(legacyIdentifierKey).flatMap({ String(data: $0, encoding: .utf8) }) {
+        if let identifier = try legacyIdentifier() {
             var identifiers = try identifiers()
             identifiers[try MfaMessage.origin(legacy.serverUrl)] = identifier
             try KeychainCodable.save(identifiers, identifiersKey)
@@ -76,11 +76,10 @@ enum PairingStore {
         return [legacy]
     }
 
-    /// The id a pairing with `serverUrl` uses: its existing pairing's, so pairing again replaces that
-    /// one only; else the original names while they are free; else a new one.
-    static func id(for serverUrl: String, in accounts: [PairedAccount]) -> String {
-        if let existing = accounts.first(where: { $0.isOn(serverUrl) }) { return existing.id }
-        return accounts.contains { $0.id == PairingItem.legacyId } ? UUID().uuidString.lowercased() : PairingItem.legacyId
+    /// The id a new pairing uses, also when it replaces one: its keys stay beside the old ones until it
+    /// is saved. The original names while they are free, else a new one.
+    static func newId(in accounts: [PairedAccount]) -> String {
+        accounts.contains { $0.id == PairingItem.legacyId } ? UUID().uuidString.lowercased() : PairingItem.legacyId
     }
 
     /// This phone's identifier at `serverUrl`. KyIdentity upserts a re-pairing on (user,
@@ -93,8 +92,7 @@ enum PairingStore {
         _ = try accounts() // A legacy pairing keeps its identifier for its own server.
         var identifiers = try identifiers()
         if let identifier = identifiers[origin] { return identifier }
-        let unclaimed = identifiers.isEmpty
-            ? try Keychain.get(legacyIdentifierKey).flatMap { String(data: $0, encoding: .utf8) } : nil
+        let unclaimed = identifiers.isEmpty ? try legacyIdentifier() : nil
         let identifier = unclaimed ?? UUID().uuidString.lowercased()
         identifiers[origin] = identifier
         try KeychainCodable.save(identifiers, identifiersKey)
@@ -104,6 +102,12 @@ enum PairingStore {
 
     private static func identifiers() throws -> [String: String] {
         try Keychain.get(identifiersKey).map { try decode([String: String].self, $0) } ?? [:]
+    }
+
+    private static func legacyIdentifier() throws -> String? {
+        guard let data = try Keychain.get(legacyIdentifierKey) else { return nil }
+        guard let identifier = String(data: data, encoding: .utf8) else { throw PairingStoreError.unreadable }
+        return identifier
     }
 
     private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {

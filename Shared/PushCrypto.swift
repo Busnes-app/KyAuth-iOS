@@ -103,7 +103,12 @@ enum PushPayload {
     /// Fixed alert text. Nothing from the payload is ever shown, not even the username.
     static let alertBody = "Open \(Brand.name) to review."
 
+    /// Neutral when the purpose is unknown: it must never call a sensitive action a sign-in.
     static func alertTitle(purpose: String?) -> String {
-        purpose == "step_up" ? "Confirm a sensitive action" : "Sign-in request"
+        switch purpose {
+        case "step_up": "Confirm a sensitive action"
+        case "login": "Sign-in request"
+        default: "New request"
+        }
     }
 }
