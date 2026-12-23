@@ -131,6 +131,9 @@ struct SettingsView: View {
         }
         ForEach(model.accounts) { account in
             Section {
+                if account.mayHaveStopped {
+                    StatusLabel("This pairing may no longer work. If sign-in requests stop arriving, pair again.", .warning)
+                }
                 LabeledContent("Server", value: account.host)
                 LabeledContent("Account", value: account.username ?? account.userId ?? "Unknown")
                 LabeledContent("Device", value: account.deviceName)

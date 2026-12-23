@@ -1,14 +1,14 @@
 import Foundation
 
 enum PairingError: LocalizedError, Equatable {
+    /// Nothing changed at the server.
     case invalid(String)
-    /// The server answered that it did not pair this phone with the code's account, so a pairing this
-    /// phone already has with it still works.
-    case notPaired(String)
+    /// The registration was sent, and whether the server stored this phone's new key is not known.
+    case unconfirmed(String)
 
     var errorDescription: String? {
         switch self {
-        case .invalid(let message), .notPaired(let message): message
+        case .invalid(let message), .unconfirmed(let message): message
         }
     }
 }

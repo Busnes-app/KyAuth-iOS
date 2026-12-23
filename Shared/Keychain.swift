@@ -19,6 +19,14 @@ enum KeychainError: LocalizedError {
 enum Keychain {
     static let service = "org.kysecurity.authenticator"
 
+    struct Writes: Sendable {
+        var update: @Sendable (CFDictionary, CFDictionary) -> OSStatus = { SecItemUpdate($0, $1) }
+        var add: @Sendable (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+    }
+
+    /// The Keychain's own calls; a test makes them fail for its own task only.
+    @TaskLocal static var writes = Writes()
+
     /// Readable after first unlock: push handling may need the pairing before the app is opened.
     static func set(_ data: Data, for account: String, accessGroup: String? = nil) throws {
         var query = baseQuery(account)
@@ -30,15 +38,11 @@ enum Keychain {
     }
 
     /// Changes an existing item in place and adds only a missing one: an item is never deleted first,
-    /// so a crash or a failed write leaves the old value. Tests pass their own Keychain calls.
-    static func upsert(
-        _ query: [String: Any], _ values: [String: Any],
-        update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
-        add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
-    ) throws {
-        var status = update(query as CFDictionary, values as CFDictionary)
+    /// so a crash or a failed write leaves the old value.
+    private static func upsert(_ query: [String: Any], _ values: [String: Any]) throws {
+        var status = writes.update(query as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
-            status = add(query.merging(values) { $1 } as CFDictionary)
+            status = writes.add(query.merging(values) { $1 } as CFDictionary)
         }
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }

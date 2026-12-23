@@ -11,6 +11,9 @@ struct PairedAccount: Codable, Equatable, Identifiable {
     var attestedLevel: String = "none"
     /// An `AttestationReason` value; empty when attested.
     var attestationReason: String = ""
+    /// Pairing again ended without a clear answer, so the server may know only a key this phone no
+    /// longer has. Shown until the pairing is replaced or the server accepts its signature.
+    var mayHaveStopped: Bool = false
     /// Names this pairing's Keychain items on this phone. Never sent to a server.
     var id: String = PairingItem.legacyId
 
@@ -35,6 +38,7 @@ extension PairedAccount {
             canSignOn: try values.decode(Bool.self, forKey: .canSignOn),
             attestedLevel: try values.decode(String.self, forKey: .attestedLevel),
             attestationReason: try values.decode(String.self, forKey: .attestationReason),
+            mayHaveStopped: try values.decodeIfPresent(Bool.self, forKey: .mayHaveStopped) ?? false,
             id: try values.decodeIfPresent(String.self, forKey: .id) ?? PairingItem.legacyId
         )
     }

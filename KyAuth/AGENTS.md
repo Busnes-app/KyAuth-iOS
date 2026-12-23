@@ -114,10 +114,12 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   push keys only, KyIdentity's IDs in plaintext; sealed pushes carry none. Adding a use from another category, or for another reason,
   updates it in the same change, together with `Distribution/AppStore/app-privacy.md`.
 - Device key: Secure Enclave P-256, `.privateKeyUsage` + `.userPresence`, replaced at every pairing
-  (`AppModel.replacePairing`: the new keys stay beside the old until the new pairing is saved. The
-  old pairing survives when the server answers that it paired nothing here: a 4xx, or a reply that does
-  not name the code's account, which is never stored. Any other failure removes it, since the server may
-  know only the new key). A software key exists only in the simulator.
+  (`AppModel.replacePairing`: the new keys stay beside the old until the new pairing is saved). A
+  failure never removes the old pairing. Only a 4xx in KyIdentity's own form (`error` and
+  `error_description`) means nothing changed there. Every other failure after sending (`unconfirmed`:
+  no answer, 5xx, a proxy's 4xx, an unverified reply, a reply not naming the code's account, a failed
+  save) marks the old pairing `mayHaveStopped`: the error and Settings say so until it is paired again
+  or the server accepts its signature. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
 - Every signature and every vault unlock takes exactly one Face ID / passcode check; the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never
   touch the vault key, so they work while locked.

@@ -385,8 +385,8 @@ final class AppModel {
             try PushKeyStore.save(pushKeys, id)
             let attestation = await AppAttestor.attest(credential: pairing.credential, publicKey: publicKey)
             try stillWanted()
-            try await replacePairing(on: pairing.serverUrl, pushToken: pushToken) {
-                let paired = try await PairingClient().register(
+            try await replacePairing(on: pairing.serverUrl, pushToken: pushToken, stillWanted: stillWanted) {
+                try await PairingClient().register(
                     pairing: pairing,
                     deviceName: deviceName,
                     deviceIdentifier: deviceIdentifier,
@@ -396,8 +396,6 @@ final class AppModel {
                     appAttest: attestation,
                     pairingId: id
                 )
-                try stillWanted()
-                return paired
             }
             pairingDraft = nil
             resumePairing = false
@@ -409,25 +407,43 @@ final class AppModel {
         }
     }
 
+    static let mayHaveStopped = "The existing pairing was kept, but it may no longer work. If sign-in requests stop arriving, pair again."
+
     /// Registers, saves the new pairing in place of this server's old one, then deletes the old one's keys.
-    /// When the server answered that it paired nothing here, the old pairing stays. After any other failure
-    /// the server may already know only the new key, so the old pairing goes too rather than failing silently.
-    func replacePairing(on serverUrl: String, pushToken: String, register: () async throws -> PairedAccount) async throws {
+    /// A failure never removes the old pairing. Unless the server refused outright it may know only the new
+    /// key by then, so the old pairing is marked and the error says so.
+    func replacePairing(
+        on serverUrl: String, pushToken: String,
+        stillWanted: () throws -> Void = {}, register: () async throws -> PairedAccount
+    ) async throws {
         let old = accounts.first { $0.isOn(serverUrl) }
+        let paired: PairedAccount
         do {
-            let paired = try await register()
-            try PairingStore.save(paired)
-            accounts = PairingStore.replacing(paired, in: accounts)
-            PushStore.update { $0.registeredTokens[paired.id] = pushToken }
-            if let old { deleteItems(old.id) }
-            pushState = PushStore.load()
-        } catch PairingError.notPaired(let message) {
-            throw PairingError.notPaired(message)
-        } catch {
-            if let old, account(old.id) != nil { try? forget(old.id) }
-            throw error
+            paired = try await register()
+            do {
+                try stillWanted()
+                try PairingStore.save(paired)
+            } catch {
+                throw PairingError.unconfirmed(error.localizedDescription)
+            }
+        } catch PairingError.unconfirmed(let message) {
+            guard let old, account(old.id) != nil else { throw PairingError.unconfirmed(message) }
+            setMayHaveStopped(true, old.id)
+            throw PairingError.unconfirmed("\(message) \(Self.mayHaveStopped)")
         }
+        accounts = PairingStore.replacing(paired, in: accounts)
+        PushStore.update { $0.registeredTokens[paired.id] = pushToken }
+        if let old { deleteItems(old.id) }
+        pushState = PushStore.load()
         reloadPendingChallenge()
+    }
+
+    /// Off once the server accepted this pairing's signature. A failed save leaves the mark for next time.
+    private func setMayHaveStopped(_ value: Bool, _ id: String) {
+        guard var updated = account(id), updated.mayHaveStopped != value else { return }
+        updated.mayHaveStopped = value
+        accounts = PairingStore.replacing(updated, in: accounts)
+        try? PairingStore.save(updated)
     }
 
     nonisolated static let pushTokenTimeout: Duration = .seconds(15)
@@ -466,12 +482,13 @@ final class AppModel {
         }
     }
 
-    /// The keys go first, so a pairing whose record could not be removed can still answer nothing.
+    /// The record goes first, so a failed save leaves the pairing whole. If KyAuth ends before the keys are
+    /// deleted, the next launch removes them.
     private func forget(_ id: String) throws {
-        deleteItems(id)
-        pushState = PushStore.load()
         try PairingStore.remove(id)
         accounts.removeAll { $0.id == id }
+        deleteItems(id)
+        pushState = PushStore.load()
         reloadPendingChallenge()
         Task { await takeDeliveredPushes() }
     }
@@ -523,6 +540,7 @@ final class AppModel {
             if self.account(account.id)?.deviceId == account.deviceId {
                 PushStore.update { $0.registeredTokens[account.id] = token }
                 pushState = PushStore.load()
+                setMayHaveStopped(false, account.id)
             }
             return true
         } catch UserPresenceError.cancelled {
@@ -602,6 +620,7 @@ final class AppModel {
             )
             switch result {
             case .success(let approved):
+                if self.account(account.id)?.deviceId == account.deviceId { setMayHaveStopped(false, account.id) }
                 await takeDeliveredPushes()
                 MfaChallengeStore.clear(challenge)
                 reloadPendingChallenge()
@@ -722,6 +741,7 @@ final class AppModel {
             switch await TokenClient().redeem(serverUrl: account.serverUrl, clientId: request.clientId, assertion: assertion) {
             case .success(let idToken):
                 // KyIdentity decides sign-on; the flag from pairing is only what Settings shows.
+                if self.account(account.id)?.deviceId == account.deviceId { setMayHaveStopped(false, account.id) }
                 if !account.canSignOn, var updated = self.account(account.id), updated.deviceId == account.deviceId {
                     updated.canSignOn = true
                     try? PairingStore.save(updated)

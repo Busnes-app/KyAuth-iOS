@@ -269,7 +269,7 @@ struct PairingClientTests {
         for device in devices {
             var reply: [String: Any] = ["success": true, "deviceId": "d-1", "userId": "u-1"]
             reply["device"] = device
-            #expect(throws: PairingError.notPaired(PairingClient.wrongAccount), "\(String(describing: device))") {
+            #expect(throws: PairingError.unconfirmed(PairingClient.wrongAccount), "\(String(describing: device))") {
                 try PairingClient.parseRegistration(reply, pairing: pairing, deviceName: "i", attested: false)
             }
         }
@@ -339,7 +339,7 @@ struct PairingProofTests {
             (answer(reply), request + Data(" ".utf8)), // a reply to another request
         ]
         for (response, request) in cases {
-            #expect(throws: PairingError.invalid(PairingClient.unverifiedReply)) {
+            #expect(throws: PairingError.unconfirmed(PairingClient.unverifiedReply)) {
                 try PairingClient.acceptedReply(response, proof: proof, request: request)
             }
         }
@@ -347,13 +347,19 @@ struct PairingProofTests {
 
     @Test func refusalsKeepTheirMessage() throws {
         let refusal = answer(nil, body: Data(#"{"error":"registration_failed","error_description":"Invalid token"}"#.utf8), status: 400)
-        #expect(throws: PairingError.notPaired("Invalid token")) {
+        #expect(throws: PairingError.invalid("Invalid token")) {
             try PairingClient.acceptedReply(refusal, proof: try PairingProof(pairing), request: request)
         }
         // A server error does not say whether the pairing was stored.
         let failure = answer(nil, body: Data(#"{"error":"server_error","error_description":"Try later"}"#.utf8), status: 500)
-        #expect(throws: PairingError.invalid("Try later")) {
+        #expect(throws: PairingError.unconfirmed("Try later")) {
             try PairingClient.acceptedReply(failure, proof: try PairingProof(pairing), request: request)
+        }
+        // Nor does a 4xx that is not KyIdentity's own: a proxy can send one after KyIdentity stored the key.
+        for body in ["<html><body>403 Forbidden</body></html>", "", #"{"error":"forbidden"}"#, #"{"error":"","error_description":"x"}"#] {
+            #expect(performing: {
+                try PairingClient.acceptedReply(answer(nil, body: Data(body.utf8), status: 403), proof: try PairingProof(pairing), request: request)
+            }, throws: { if case PairingError.unconfirmed = $0 { true } else { false } })
         }
     }
 

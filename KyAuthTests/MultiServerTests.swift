@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 import Testing
+import os
 @testable import KyAuth
 
 private func account(_ server: String, id: String = PairingItem.legacyId, device: String = "d", user: String = "u") -> PairedAccount {
@@ -57,15 +58,16 @@ struct PairingListTests {
 @MainActor
 struct KeychainWriteTests {
     private func write(update: OSStatus, add: OSStatus) -> (error: OSStatus?, calls: [String]) {
-        var calls: [String] = []
+        let calls = OSAllocatedUnfairLock(initialState: [String]())
+        let writes = Keychain.Writes(update: { _, _ in calls.withLock { $0.append("update") }; return update },
+                                     add: { _ in calls.withLock { $0.append("add") }; return add })
         do {
-            try Keychain.upsert(["q": 1], ["v": 2], update: { _, _ in calls.append("update"); return update },
-                                add: { _ in calls.append("add"); return add })
-            return (nil, calls)
+            try Keychain.$writes.withValue(writes) { try Keychain.set(Data(), for: "never-written") }
+            return (nil, calls.withLock { $0 })
         } catch KeychainError.status(let status) {
-            return (status, calls)
+            return (status, calls.withLock { $0 })
         } catch {
-            return (errSecInternalError, calls)
+            return (errSecInternalError, calls.withLock { $0 })
         }
     }
 
@@ -195,6 +197,11 @@ struct MultiServerKeychainTests {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]) { $1 } as CFDictionary, nil) == errSecSuccess)
         #expect(try PushKeyStore.load(PairingItem.legacyId)?.stored == old.stored)
+        // A failed write must leave the old key: deleting it first would lose it here.
+        #expect(throws: KeychainError.self) {
+            try Keychain.$writes.withValue(Self.failing) { try PushKeyStore.save(new, PairingItem.legacyId) }
+        }
+        #expect(try PushKeyStore.load(PairingItem.legacyId)?.stored == old.stored)
         try PushKeyStore.save(new, PairingItem.legacyId)
         #expect(try PushKeyStore.load(PairingItem.legacyId)?.stored == new.stored)
         var found: AnyObject?
@@ -203,6 +210,30 @@ struct MultiServerKeychainTests {
         ]) { $1 } as CFDictionary, &found) == errSecSuccess)
         let groups = (found as? [[String: Any]])?.map { $0[kSecAttrAccessGroup as String] as? String }
         #expect(groups == [PushKeyStore.accessGroup])
+    }
+
+    /// Every write fails, as when the disk is full.
+    private static let failing = Keychain.Writes(update: { _, _ in errSecDiskFull }, add: { _ in errSecDiskFull })
+
+    @Test func anUnpairThatCannotBeSavedLeavesThePairingWhole() throws {
+        defer { Self.clean() }
+        let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
+        for one in [first, second] {
+            try PairingStore.save(one)
+            try saveKeys(one.id)
+        }
+        let model = AppModel(pushState: PushState())
+        Keychain.$writes.withValue(Self.failing) { model.unpair(first) }
+        #expect(model.notice != nil)
+        #expect(model.accounts == [first, second])
+        #expect(try PairingStore.accounts() == [first, second])
+        for one in [first, second] {
+            #expect(DeviceSigningKey.exists(one.id))
+            #expect(try PushKeyStore.load(one.id) != nil)
+        }
+        model.unpair(first)
+        #expect(model.accounts == [second])
+        #expect(!DeviceSigningKey.exists(first.id))
     }
 
     private func saveKeys(_ id: String) throws {
@@ -230,7 +261,9 @@ struct MultiServerKeychainTests {
         #expect(model.needsPushRefresh == saved)
     }
 
-    private func pairAgain(_ result: Result<PairedAccount, any Error>) async throws -> (model: AppModel, error: (any Error)?) {
+    private func pairAgain(
+        _ result: Result<PairedAccount, any Error>, writes: Keychain.Writes = Keychain.Writes()
+    ) async throws -> (model: AppModel, error: (any Error)?) {
         let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
         for one in [first, second] {
             try PairingStore.save(one)
@@ -239,7 +272,9 @@ struct MultiServerKeychainTests {
         try saveKeys("third")
         let model = AppModel(pushState: PushState())
         do {
-            try await model.replacePairing(on: "https://id.example.com/", pushToken: "t") { try result.get() }
+            try await Keychain.$writes.withValue(writes) {
+                try await model.replacePairing(on: "https://id.example.com/", pushToken: "t") { try result.get() }
+            }
             return (model, nil)
         } catch {
             return (model, error)
@@ -248,23 +283,48 @@ struct MultiServerKeychainTests {
 
     @Test func aRefusedReplyKeepsTheOldPairing() async throws {
         defer { Self.clean() }
-        let (model, error) = try await pairAgain(.failure(PairingError.notPaired(PairingClient.wrongAccount)))
-        #expect(error as? PairingError == .notPaired(PairingClient.wrongAccount))
+        let (model, error) = try await pairAgain(.failure(PairingError.invalid("Invalid token")))
+        #expect(error as? PairingError == .invalid("Invalid token"))
         #expect(model.accounts.map(\.id) == [PairingItem.legacyId, "second"])
+        #expect(model.accounts.map(\.mayHaveStopped) == [false, false])
         #expect(try PairingStore.accounts() == model.accounts)
         #expect(DeviceSigningKey.exists("second"))
         #expect(try PushKeyStore.load("second") != nil)
     }
 
-    /// The server may know only the new key by then, so the old pairing would fail without a word.
-    @Test func anUnclearFailureRemovesTheOldPairing() async throws {
+    /// The server may know only the new key by then: the old pairing stays, marked, and the error says so.
+    @Test func anUnclearFailureKeepsAndMarksTheOldPairing() async throws {
         defer { Self.clean() }
-        let (model, error) = try await pairAgain(.failure(HTTPError.unreachable))
-        #expect(error != nil)
-        #expect(model.accounts.map(\.id) == [PairingItem.legacyId])
+        let (model, error) = try await pairAgain(.failure(PairingError.unconfirmed(PairingClient.wrongAccount)))
+        #expect(error as? PairingError == .unconfirmed("\(PairingClient.wrongAccount) \(AppModel.mayHaveStopped)"))
+        #expect(model.accounts.map(\.mayHaveStopped) == [false, true])
         #expect(try PairingStore.accounts() == model.accounts)
-        #expect(!DeviceSigningKey.exists("second"))
-        #expect(DeviceSigningKey.exists(PairingItem.legacyId))
+        #expect(DeviceSigningKey.exists("second"))
+        #expect(try PushKeyStore.load("second") != nil)
+        // Still marked after a restart, until it is paired again.
+        let restarted = AppModel(pushState: PushState())
+        #expect(restarted.accounts.map(\.mayHaveStopped) == [false, true])
+        try await restarted.replacePairing(on: "https://id.example.com", pushToken: "t") { account("https://id.example.com", id: "third") }
+        #expect(restarted.accounts.map(\.mayHaveStopped) == [false, false])
+    }
+
+    @Test func aNewPairingThatCannotBeSavedKeepsTheOldOne() async throws {
+        defer { Self.clean() }
+        let new = account("https://id.example.com", id: "third", device: "new")
+        let (model, error) = try await pairAgain(.success(new), writes: Self.failing)
+        #expect(error?.localizedDescription.hasSuffix(AppModel.mayHaveStopped) == true)
+        #expect(model.accounts.map(\.id) == [PairingItem.legacyId, "second"])
+        #expect(try PairingStore.accounts().map(\.id) == [PairingItem.legacyId, "second"])
+        #expect(DeviceSigningKey.exists("second"))
+        #expect(try PushKeyStore.load("second") != nil)
+    }
+
+    /// Without an old pairing there is nothing to warn about.
+    @Test func aFirstPairingThatFailsSaysOnlyWhy() async {
+        let model = AppModel(accounts: [], pushState: PushState())
+        await #expect(throws: PairingError.unconfirmed("offline")) {
+            try await model.replacePairing(on: "https://id.example.com", pushToken: "t") { throw PairingError.unconfirmed("offline") }
+        }
     }
 
     @Test func aNewPairingReplacesTheOldOneAndItsKeys() async throws {
@@ -279,7 +339,7 @@ struct MultiServerKeychainTests {
         #expect(try PushKeyStore.load("third") != nil)
     }
 
-    /// Unpairing deletes the keys first, then the record.
+    /// Unpairing removes the record first, then the keys.
     @Test(arguments: [false, true])
     func anUnpairCutOffAroundItsSave(saved: Bool) throws {
         defer { Self.clean() }
@@ -288,15 +348,13 @@ struct MultiServerKeychainTests {
             try PairingStore.save(one)
             try saveKeys(one.id)
         }
-        DeviceSigningKey.delete(first.id)
-        PushKeyStore.delete(first.id)
         if saved { try PairingStore.remove(first.id) }
         PairingStore.removeOrphans()
         let model = AppModel(pushState: PushState())
         #expect(model.accounts == (saved ? [second] : [first, second]))
         #expect(DeviceSigningKey.exists(second.id))
-        // The half-removed pairing can sign nothing, and can be unpaired again.
-        #expect(!DeviceSigningKey.exists(first.id))
+        // Cut off before the save it is untouched; after it, the launch clean-up removed its keys.
+        #expect(DeviceSigningKey.exists(first.id) == !saved)
         model.unpair(first)
         #expect(try PairingStore.accounts() == [second])
         #expect(try PushKeyStore.load(second.id) != nil)
