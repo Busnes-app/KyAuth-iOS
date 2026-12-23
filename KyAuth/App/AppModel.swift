@@ -894,10 +894,15 @@ final class AppModel {
         }
         // Which key the server holds is settled first: only that one can answer.
         if canCheckPairing(on: challenge.serverUrl) {
+            let generation = pairingsStarted
             let check = await checkPairing(on: challenge.serverUrl)
             // During a pairing the check did nothing. Unlike a sign-on this does not wait: a Face ID prompt
             // minutes after the tap would be one nobody expects.
             guard !isPairing else { return notice = "Finish pairing first, then answer the request." }
+            // One that began and ended during the prompt left the check just as empty.
+            guard generation == pairingsStarted else {
+                return notice = "\(Brand.name) was pairing meanwhile. Answer the request again."
+            }
             guard check != .cancelled else { return }
             if check == .refused || account(challenge.pairingId) == nil, let status = pairingStatus(on: challenge.serverUrl) { notice = status }
             guard check != .refused else { return }

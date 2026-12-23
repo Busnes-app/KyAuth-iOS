@@ -889,7 +889,7 @@ extension MultiServerKeychainTests {
         }
 
         @Test func aPushRequestIsNotAnsweredDuringAPairing() async throws {
-            for beginsAtThePrompt in [false, true] {
+            for (beginsAtThePrompt, endsAtThePrompt) in [(false, false), (true, false), (true, true)] {
                 defer { Self.clean() }
                 _ = try pairedPhone()
                 let model = pushReady()
@@ -904,12 +904,18 @@ extension MultiServerKeychainTests {
                     prompts += 1
                     guard prompts == 1 else { throw UserPresenceError.cancelled }
                     pairing = try await self.startPairing(model)
+                    if endsAtThePrompt {
+                        model.answerReplacement(false)
+                        await pairing?.value
+                    }
                     return LAContext()
                 }
                 if !beginsAtThePrompt { pairing = try await startPairing(model) }
                 await model.answer(challenge, approve: false, digits: "")
                 #expect(prompts == (beginsAtThePrompt ? 1 : 0))
-                #expect(model.notice == "Finish pairing first, then answer the request.")
+                #expect(model.notice == (endsAtThePrompt
+                    ? "\(Brand.name) was pairing meanwhile. Answer the request again."
+                    : "Finish pairing first, then answer the request."))
                 #expect(model.pendingChallenge != nil)
                 model.answerReplacement(false)
                 await pairing?.value
