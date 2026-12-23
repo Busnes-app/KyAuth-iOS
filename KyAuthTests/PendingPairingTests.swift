@@ -157,8 +157,8 @@ extension MultiServerKeychainTests {
 
         private let old = PairedAccount(serverUrl: server, deviceId: "d-1", deviceName: "iPhone", userId: "u-1", canSignOn: true, id: "old")
 
-        private func pending(_ id: String = "new", user: String = "u-1", deviceId: String? = "d-1") -> PendingPairing {
-            PendingPairing(id: id, serverUrl: server, userId: user, username: nil, deviceName: "iPhone", deviceId: deviceId)
+        private func pending(_ id: String = "new", user: String = "u-1", deviceId: String? = "d-1", named: Bool? = nil) -> PendingPairing {
+            PendingPairing(id: id, serverUrl: server, userId: user, username: nil, deviceName: "iPhone", deviceId: deviceId, serverNamedDevice: named)
         }
 
         private func saveKeys(_ id: String, _ keys: PushKeys = .generate()) throws {
@@ -281,6 +281,7 @@ extension MultiServerKeychainTests {
             try await unclear(pending(), try pairedPhone())
             let model = restarted()
             #expect(await check(model, holds: "new") == ["new"])
+            #expect(model.notice == "Paired with \(Brand.identityName)")
             #expect(model.accounts == [pending().account(deviceId: "d-1")])
             #expect(model.accounts.first?.canSignOn == false) // only the lost answer said
             #expect(try hasKeys("new"))
@@ -294,6 +295,7 @@ extension MultiServerKeychainTests {
             try await unclear(pending(), try pairedPhone())
             let model = restarted()
             #expect(await check(model, holds: "old") == ["new", "old"])
+            #expect(model.notice == "The old pairing with id.example.com is still valid. The new one was not accepted.")
             #expect(restarted().accounts == [old])
             #expect(model.pendingPairings.isEmpty)
             #expect(try hasKeys("old"))
@@ -327,7 +329,7 @@ extension MultiServerKeychainTests {
                         ? HTTPResponse(status: 204, body: Data())
                         : HTTPResponse(status: 401, body: Data(#"{"error":"device_authentication_failed"}"#.utf8))
                 }
-                #expect(await model.checkPairing(on: server))
+                #expect(await model.checkPairing(on: server) == .finished)
                 #expect(sealed == (readable ? [true, false] : [true]))
                 #expect(model.accounts == [old])
                 #expect(model.pendingPairings.isEmpty == readable)
@@ -430,7 +432,7 @@ extension MultiServerKeychainTests {
                 try await self.unclear(self.pending("newer"), model)
                 return LAContext()
             }
-            #expect(await model.checkPairing(on: server))
+            #expect(await model.checkPairing(on: server) == .finished)
             #expect(model.pairingStatus(on: server) == nil, "the server was asked")
             #expect(model.pendingPairings.map(\.id) == ["newer", "new"])
             for id in ["old", "new", "newer"] { #expect(try hasKeys(id)) }
@@ -463,12 +465,12 @@ extension MultiServerKeychainTests {
         @Test func anAnswerNotInKyIdentitysFormDeletesNothing() async throws {
             defer { Self.clean() }
             let model = restarted()
-            try await unclear(pending(), model)
+            try await unclear(pending(named: true), model)
             for status in [400, 401, 403, 404, 407, 409, 429] {
                 for body in ["", "<html><body>Sign in</body></html>", "{}", #"{"error":"unauthorized"}"#] {
                     let answer = KeyAnswer(HTTPResponse(status: status, body: Data(body.utf8)))
                     _ = await check(model, holds: nil, otherwise: answer)
-                    #expect(restarted().pendingPairings == [pending()], "\(status) \(body)")
+                    #expect(restarted().pendingPairings == [pending(named: true)], "\(status) \(body)")
                     #expect(try hasKeys("new"))
                 }
             }
@@ -638,10 +640,154 @@ extension MultiServerKeychainTests {
                 #expect(try hasKeys("new") != writable)
                 if writable {
                     #expect(PushStore.load().registeredTokens["old"] == nil)
+                    #expect(model.notice?.hasPrefix("The old pairing with id.example.com is still valid.") == true)
+                    #expect(model.notice?.hasSuffix("open Settings and tap Reconnect sign-in requests.") == true)
                 } else {
                     #expect(model.pairingStatus(on: server) != nil)
                 }
             }
+            // The new one: known to the server, but not yet a success.
+            Self.clean()
+            Keychain.delete("push")
+            let model = try pairedPhone()
+            try await unclear(pending(), model)
+            await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { _ in .replayed }
+            #expect(model.accounts.map(\.id) == ["new"])
+            #expect(model.notice?.contains("Paired") == false)
+            #expect(model.notice?.hasSuffix("open Settings and tap Reconnect sign-in requests.") == true)
+        }
+
+        /// The server had removed this phone, the same person paired again, and both answers were lost: the
+        /// new key is there under an ID this phone never heard.
+        @Test func twoRefusalsUnderTheOldIdSettleNothing() async throws {
+            defer { Self.clean() }
+            _ = try pairedPhone()
+            let model = pushReady()
+            let keys = PushKeys.generate()
+            try await unclear(pending(), model, keys: keys)
+            #expect(await check(model, holds: nil) == ["new", "old"])
+            let status = try #require(model.pairingStatus(on: server))
+            #expect(status.hasPrefix("The old pairing with id.example.com no longer works. The new pairing is not confirmed yet."))
+            #expect(!status.contains("not paired") && !status.lowercased().contains("remove"))
+            #expect(try hasKeys("old") && hasKeys("new"))
+
+            // Without the old one it is no different: the ID still came from there.
+            model.unpair(old)
+            #expect(await check(model, holds: nil) == ["new"])
+            #expect(model.pairingStatus(on: server)?.hasPrefix("The new pairing is not confirmed yet.") == true)
+            #expect(try hasKeys("new"))
+
+            model.handlePush(try push(device: "d-9", sealed: keys))
+            #expect(restarted().pendingPairings == [pending(deviceId: "d-9", named: true)])
+            await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { $0.deviceId == "d-9" ? .held : .notHeld }
+            #expect(restarted().accounts == [pending().account(deviceId: "d-9")])
+            #expect(restarted().pendingPairings.isEmpty)
+        }
+
+        /// Beside an old pairing for the same device nothing is dropped, whoever named the ID.
+        @Test func aRefusalWithTheOldPairingKeepsBoth() async throws {
+            defer { Self.clean() }
+            let model = try pairedPhone()
+            try await unclear(pending(named: true), model)
+            #expect(await check(model, holds: nil) == ["new", "old"])
+            #expect(restarted().accounts == [old] && restarted().pendingPairings == [pending(named: true)])
+            #expect(try hasKeys("old") && hasKeys("new"))
+        }
+
+        /// Refused under the ID the server named: that one is over, the old one is another device.
+        @Test func aRefusalUnderTheNamedIdLeavesTheOldPairing() async throws {
+            defer { Self.clean() }
+            let model = try pairedPhone()
+            try await unclear(pending(deviceId: "d-9", named: true), model)
+            await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { _ in .notHeld }
+            #expect(model.notice == "The new pairing with id.example.com is no longer valid. The old one was not changed.")
+            #expect(restarted().accounts == [old] && restarted().pendingPairings.isEmpty)
+            #expect(try hasKeys("old") && !hasKeys("new"))
+        }
+
+        /// With every key refused nothing on this phone can answer: no second prompt, and the reason is shown.
+        @Test func aRequestIsNotSignedWhenEveryKeyWasRefused() async throws {
+            defer { Self.clean() }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            _ = try pairedPhone()
+            let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+            try await unclear(pending(), model)
+            let keys = PushKeys.generate()
+            try PushKeyStore.save(keys, "old")
+            for id in ["old", "new"] { try saveSoftwareKey(id) }
+            var prompts = 0
+            model.evaluatePresence = { _ in prompts += 1; return LAContext() }
+            model.refreshClient.http = { _, _ in HTTPResponse(status: 401, body: Data(#"{"error":"device_authentication_failed"}"#.utf8)) }
+            model.tokenClient.http = { _, _ in Issue.record("signed"); throw HTTPError.unreachable }
+
+            model.handlePush(try push(sealed: keys))
+            await model.answer(try #require(model.pendingChallenge), approve: true, digits: "42")
+            #expect(prompts == 1)
+            #expect(model.notice?.contains("no longer works") == true)
+            #expect(model.pendingChallenge != nil)
+
+            let nonce = try openSignOn("A", model, root)
+            await model.approveSignOn()
+            #expect(prompts == 2)
+            #expect(try signOnStatus(nonce, root) == "error")
+        }
+
+        /// An older TestFlight build deletes the keys of a pending pairing when it starts.
+        @Test func aPendingPairingWithoutItsKeyIsSkipped() async throws {
+            for held in ["new", "old", nil] {
+                defer { Self.clean() }
+                _ = try pairedPhone()
+                let model = pushReady()
+                try await unclear(pending(), model)
+                try await unclear(pending("newer"), model)
+                let keys = ["old": try saveSoftwareKey("old"), "new": try saveSoftwareKey("new")]
+                DeviceSigningKey.delete("newer")
+                PushKeyStore.delete("newer")
+                model.evaluatePresence = { _ in LAContext() }
+                var sent = 0
+                model.refreshClient.http = { _, data in
+                    sent += 1
+                    // Newest first: "new", then "old".
+                    let asked = sent == 1 ? "new" : "old"
+                    let body = HTTPResponse(status: 0, body: data).json
+                    let message = try PushRefreshClient.message(
+                        serverUrl: server, deviceId: "d-1", issuedAtMs: try #require(body["issuedAt"] as? Int64),
+                        pushToken: "t", keys: try PushKeyStore.load(asked)
+                    )
+                    let der = try #require(Data(base64Encoded: body["signature"] as? String ?? ""))
+                    #expect(try #require(keys[asked]).publicKey.isValidSignature(try P256.Signing.ECDSASignature(derRepresentation: der), for: message))
+                    return asked == held
+                        ? HTTPResponse(status: 204, body: Data())
+                        : HTTPResponse(status: 401, body: Data(#"{"error":"device_authentication_failed"}"#.utf8))
+                }
+                #expect(await model.checkPairing(on: server) == (held == nil ? .refused : .finished))
+                #expect(sent == (held == "new" ? 1 : 2))
+                #expect(restarted().accounts.map(\.id) == [held ?? "old"])
+                #expect(restarted().pendingPairings == (held == nil ? [pending("newer"), pending()] : []))
+            }
+        }
+
+        /// It stays for the person to remove, and is never called unconfirmed: signing in cannot finish it.
+        @Test func onlyAPendingPairingWithoutItsKeyIsNotCalledUnconfirmed() async throws {
+            for paired in [true, false] {
+                defer { Self.clean() }
+                let model = paired ? try pairedPhone() : restarted()
+                try await unclear(pending(named: true), model)
+                await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { $0.id == "new" ? .noKey : .notHeld }
+                let status = try #require(model.pairingStatus(on: server))
+                #expect(status.hasSuffix("The key of the new pairing is no longer on this device. Pair again."))
+                #expect(status.hasPrefix("The old pairing") == paired)
+                #expect(restarted().pendingPairings == [pending(named: true)])
+            }
+        }
+
+        /// Both count as gone. (A failed Keychain read throws its own error; no test can make one.)
+        @Test func aMissingOrBrokenKeyCountsAsGone() throws {
+            defer { Self.clean() }
+            #expect(throws: DeviceKeyError.missing) { try DeviceSigningKey.sign(Data(), pairing: "new", context: LAContext()) }
+            try Keychain.set(Data("broken".utf8), for: PairingItem.name(PairingItem.deviceKey, "new"))
+            #expect(throws: DeviceKeyError.missing) { try DeviceSigningKey.sign(Data(), pairing: "new", context: LAContext()) }
         }
 
         @Test func afterUnlockingThereIsOnlyANotice() async throws {
@@ -758,9 +904,9 @@ extension MultiServerKeychainTests {
 
         // MARK: First pairing
 
-        private func push(user: String = "u-1", sealed keys: PushKeys?, challenge: String = "c-1") throws -> [AnyHashable: Any] {
+        private func push(user: String = "u-1", device: String = "d-1", sealed keys: PushKeys?, challenge: String = "c-1") throws -> [AnyHashable: Any] {
             let fields = [
-                "type": "mfa_challenge", "challengeId": challenge, "deviceId": "d-1", "deviceUserId": user, "purpose": "login",
+                "type": "mfa_challenge", "challengeId": challenge, "deviceId": device, "deviceUserId": user, "purpose": "login",
                 "expiresAtEpochMs": String(Int64(Date().timeIntervalSince1970 * 1000) + 60_000),
             ]
             guard let keys else { return fields }
@@ -774,7 +920,7 @@ extension MultiServerKeychainTests {
             let model = restarted()
             #expect(model.pendingPairings == [pending(deviceId: nil)] && !model.canCheckPairing(on: server))
             model.handlePush(try push(sealed: keys))
-            #expect(restarted().pendingPairings == [pending()])
+            #expect(restarted().pendingPairings == [pending(named: true)])
             #expect(model.pendingChallenge?.challengeId == "c-1")
             #expect(await check(model, holds: "new") == ["new"])
             #expect(restarted().accounts == [pending().account(deviceId: "d-1")])
@@ -808,6 +954,7 @@ extension MultiServerKeychainTests {
             }
             _ = await check(model, holds: nil)
             #expect(restarted().pendingPairings.isEmpty)
+            #expect(model.pairingStatus(on: server) == nil, "an earlier check's text is left")
             #expect(try !hasKeys("new"))
 
             try await unclear(pending(deviceId: nil), model)

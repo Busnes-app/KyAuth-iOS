@@ -128,10 +128,17 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - Which key the server holds is asked with the signed push-address request, newest key first
   (`AppModel.settlePairing`): before a sign-in answer or sign-on, and from Settings. After unlocking
   there is only a notice, never a prompt nobody asked for. Never delete a key on an unclear answer: only after the server accepted another key,
-  after 401 `device_authentication_failed` on a pending pairing with no old one, or when the person
+  after 401 `device_authentication_failed` on a pending pairing with no old one whose device ID the
+  server itself named (`PendingPairing.serverNamedDevice`), or when the person
   removes it. A pairing without push keys is asked too; only a failed read is unclear. A first pairing learns its device ID only from a push sealed to its own keys that names
   the code's user. A check stops, changing nothing, while a
   pairing is being made or once any pairing differs from before its Face ID prompt (`PairingSnapshot`).
+- Refused under a device ID taken over from an older pairing, the new pairing stays: the server may
+  hold it under another ID. The text says that the old one no longer works and the new one is not
+  confirmed, never that the phone is not paired. Nothing is then signed for a waiting request
+  (`PairingCheck.refused`).
+- A pairing whose device key is gone (`DeviceKeyError.missing`; a failed read throws as itself) is
+  skipped, and the others are asked. It stays until the person removes it or pairs again.
 - `409 replayed_request` confirms the key but not the push address: `PushStore.requireReconnect` is
   written before the pairing is saved, and its failure leaves everything unclear.
 - A sign-in request is answered only by the pairing with exactly the device ID it names

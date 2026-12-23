@@ -495,9 +495,11 @@ final class AppModel {
         }
     }
 
+    private static let howToFinish = "To finish, sign in to \(Brand.identityName) again, or pair with a new code."
+
     static func unconfirmedText(_ pending: PendingPairing) -> String {
         pending.deviceId == nil
-            ? "This pairing is not confirmed yet. To finish, sign in to \(Brand.identityName) again, or pair with a new code."
+            ? "This pairing is not confirmed yet. \(howToFinish)"
             : "This pairing is not confirmed yet. \(Brand.name) keeps the old one too and checks with the server which one works."
     }
 
@@ -547,9 +549,11 @@ final class AppModel {
     }
 
     private func learnDeviceId(_ deviceId: String, for id: String) {
-        guard let index = pendingPairings.firstIndex(where: { $0.id == id }), pendingPairings[index].deviceId != deviceId else { return }
+        guard let index = pendingPairings.firstIndex(where: { $0.id == id }) else { return }
         var updated = pendingPairings
         updated[index].deviceId = deviceId
+        updated[index].serverNamedDevice = true
+        guard updated != pendingPairings else { return }
         pendingPairings = updated
         try? PendingPairingStore.save(updated)
     }
@@ -580,20 +584,25 @@ final class AppModel {
         PairingSnapshot(accounts: accounts, pending: pendingPairings, generation: pairingGeneration)
     }
 
+    enum PairingCheck {
+        case finished, cancelled
+        /// The server took neither the old key nor a new one: nothing here can answer it.
+        case refused
+    }
+
     /// Asks the server which key it holds, with one Face ID / passcode check for all of this server's keys.
-    /// False when the person cancelled.
     @discardableResult
-    func checkPairing(on serverUrl: String) async -> Bool {
-        guard !isPairing, canCheckPairing(on: serverUrl) else { return true }
+    func checkPairing(on serverUrl: String) async -> PairingCheck {
+        guard !isPairing, canCheckPairing(on: serverUrl) else { return .finished }
         guard let token = pushState.latestToken else {
             pairingStatus[Self.originKey(serverUrl)] = "Apple Push has not answered yet. Try again in a moment."
-            return true
+            return .finished
         }
         let before = pairingSnapshot()
         do {
             let context = try await evaluatePresence("Check the pairing with \(MfaMessage.host(serverUrl))")
             defer { context.invalidate() }
-            await settlePairing(on: serverUrl, pushToken: token, since: before) { candidate in
+            let refused = await settlePairing(on: serverUrl, pushToken: token, since: before) { candidate in
                 let issuedAt = Int64(Date().timeIntervalSince1970 * 1000)
                 do {
                     // nil is an old pairing made without push keys, which can still be the one the server
@@ -607,16 +616,18 @@ final class AppModel {
                         serverUrl: candidate.serverUrl, deviceId: candidate.deviceId,
                         pushToken: token, keys: keys, issuedAtMs: issuedAt, signature: signature.derRepresentation
                     )
+                } catch DeviceKeyError.missing {
+                    return .noKey
                 } catch {
                     return .unknown
                 }
             }
-            return true
+            return refused ? .refused : .finished
         } catch UserPresenceError.cancelled {
-            return false
+            return .cancelled
         } catch {
             pairingStatus[Self.originKey(serverUrl)] = error.localizedDescription
-            return true
+            return .finished
         }
     }
 
@@ -624,46 +635,65 @@ final class AppModel {
     /// pairing under the device ID the server itself named.
     /// Stops, changing nothing, once a pairing is being made or anything differs from `before`: the server may
     /// already hold a key this check does not know. The next check asks again.
+    /// True when the old pairing was refused with every new one.
+    @discardableResult
     func settlePairing(
         on serverUrl: String, pushToken: String, since before: PairingSnapshot, ask: (PairedAccount) async -> KeyAnswer
-    ) async {
+    ) async -> Bool {
         func unchanged() -> Bool { !isPairing && pairingSnapshot() == before }
         let origin = Self.originKey(serverUrl)
         let asked = pending(on: serverUrl).filter { $0.deviceId != nil }
-        guard !asked.isEmpty else { return }
+        guard !asked.isEmpty else { return false }
+        pairingStatus[origin] = nil // An earlier check's.
+        let host = MfaMessage.host(serverUrl)
+        var refused: Set<String> = []
         // The old pairing is the same device at the server only under the same ID: another person's is not.
         let old = accounts.first { one in one.isOn(serverUrl) && asked.contains { $0.deviceId == one.deviceId } }
         for candidate in asked.map({ $0.account(deviceId: $0.deviceId ?? "") }) + (old.map { [$0] } ?? []) {
-            guard unchanged() else { return }
+            guard unchanged() else { return false }
             let answer = await ask(candidate)
-            guard unchanged() else { return }
+            guard unchanged() else { return false }
             switch answer {
             case .held, .replayed:
                 do {
                     // The server holds one key per device, so the others for this one are not it. A pairing from an
                     // old version may name no account.
                     try adopt(candidate, pushToken: answer == .held ? pushToken : nil) { $0.deviceId == candidate.deviceId || $0.userId == candidate.userId }
-                    notice = "Paired with \(Brand.identityName)"
+                    let isOld = candidate.id == old?.id
+                    let which = isOld ? "The old pairing with \(host) is still valid. The new one was not accepted." : "Paired with \(Brand.identityName)"
+                    notice = answer == .held ? which : (isOld ? which : "The server knows the new pairing with \(host).")
+                        + " Sign-in requests have to be reconnected: open Settings and tap Reconnect sign-in requests."
                 } catch {
                     pairingStatus[origin] = error.localizedDescription
                 }
-                return
+                return false
             case .notHeld:
-                continue
+                refused.insert(candidate.id)
+            case .noKey:
+                continue // Nothing to ask with. The person removes it or pairs again.
             case .clockOff:
                 pairingStatus[origin] = "This device's clock is off by more than five minutes. Set it in the Settings app, then check again."
-                return
+                return false
             case .unknown:
                 pairingStatus[origin] = "The server gave no clear answer. Nothing was changed. Try again later."
-                return
+                return false
             }
         }
-        if old != nil {
-            pairingStatus[origin] = "This device is no longer paired with \(MfaMessage.host(serverUrl)). Pair again, or remove the pairing."
-        } else {
-            dropPending(asked)
-            notice = "This device is not paired with \(MfaMessage.host(serverUrl)). Pair again."
+        // Under an ID taken over from an older pairing a refusal settles nothing: a server that had removed
+        // this device gave the new key another ID, which only a sealed message names.
+        let ended = old == nil ? asked.filter { $0.serverNamedDevice == true && refused.contains($0.id) } : []
+        dropPending(ended)
+        let left = asked.filter { !ended.contains($0) }
+        if left.isEmpty {
+            notice = accounts.contains { $0.isOn(serverUrl) }
+                ? "The new pairing with \(host) is no longer valid. The old one was not changed."
+                : "This device is not paired with \(host). Pair again."
+            return false
         }
+        let keyless = !left.contains { refused.contains($0.id) }
+        pairingStatus[origin] = (old == nil ? "" : "The old pairing with \(host) no longer works. ")
+            + (keyless ? "The key of the new pairing is no longer on this device. Pair again." : "The new pairing is not confirmed yet. \(Self.howToFinish)")
+        return old != nil
     }
 
     nonisolated static let pushTokenTimeout: Duration = .seconds(15)
@@ -740,7 +770,7 @@ final class AppModel {
     func reconnectPush() async {
         for account in accounts where pushState.needsRefresh(account.id) {
             if canCheckPairing(on: account.serverUrl) {
-                guard await checkPairing(on: account.serverUrl) else { return }
+                guard await checkPairing(on: account.serverUrl) != .cancelled else { return }
                 if let status = pairingStatus(on: account.serverUrl) {
                     notice = status
                     return
@@ -846,8 +876,10 @@ final class AppModel {
         }
         // Which key the server holds is settled first: only that one can answer.
         if canCheckPairing(on: challenge.serverUrl) {
-            guard await checkPairing(on: challenge.serverUrl) else { return }
-            if account(challenge.pairingId) == nil, let status = pairingStatus(on: challenge.serverUrl) { notice = status }
+            let check = await checkPairing(on: challenge.serverUrl)
+            guard check != .cancelled else { return }
+            if check == .refused || account(challenge.pairingId) == nil, let status = pairingStatus(on: challenge.serverUrl) { notice = status }
+            guard check != .refused else { return }
         }
         guard let account = account(challenge.pairingId),
               MfaChallengeStore.load(account) == challenge
@@ -974,9 +1006,12 @@ final class AppModel {
         // Approving this request approves no other one that took its place.
         func current() -> Bool { signOnRequest?.nonce == request.nonce }
         if canCheckPairing(on: request.issuer) {
-            let checked = await checkPairing(on: request.issuer)
+            let check = await checkPairing(on: request.issuer)
             guard current() else { return }
-            guard checked else { return cancelSignOn() }
+            guard check != .cancelled else { return cancelSignOn() }
+            if check == .refused {
+                return finishSignOn(.error(pairingStatus(on: request.issuer) ?? Self.pairingChanged), nonce: request.nonce, consumer: request.consumer)
+            }
         }
         guard let account = signOnAccount(request), let userId = account.userId else {
             return finishSignOn(

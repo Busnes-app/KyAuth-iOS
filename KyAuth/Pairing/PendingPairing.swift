@@ -12,6 +12,8 @@ struct PendingPairing: Codable, Equatable, Identifiable {
     let deviceName: String
     /// Known from the pairing it replaces; else learned from a message sealed to its own push keys.
     var deviceId: String?
+    /// The server itself named `deviceId` for this pairing. Only then does its refusal end the pairing.
+    var serverNamedDevice: Bool?
 
     /// What only the lost answer said stays off: signing in to apps, and the attestation grade.
     func account(deviceId: String) -> PairedAccount {
@@ -59,6 +61,8 @@ enum KeyAnswer: Equatable {
     /// The phone's clock is off by more than the server allows.
     case clockOff
     case unknown
+    /// Not an answer: this phone lost that key, so nothing was asked.
+    case noKey
 
     init(_ response: HTTPResponse) {
         switch (response.status, response.json["error"] as? String) {
