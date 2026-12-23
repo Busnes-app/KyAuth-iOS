@@ -55,7 +55,10 @@ enum DeviceSigningKey {
 
     /// Signs [message] (SHA-256 inside). [context] must already be evaluated by `UserPresence`.
     static func sign(_ message: Data, pairing pairingId: String, context: LAContext) throws -> P256.Signing.ECDSASignature {
-        guard let stored = KeychainCodable.load(Stored.self, PairingItem.name(item, pairingId)) else { throw DeviceKeyError.missing }
+        // A failed read throws as itself: that key is not known to be gone.
+        guard let data = try Keychain.get(PairingItem.name(item, pairingId)),
+              let stored = try? JSONDecoder().decode(Stored.self, from: data)
+        else { throw DeviceKeyError.missing }
         switch stored.kind {
         case "enclave":
             // Removing the device passcode destroys the enclave key but not this handle to it.

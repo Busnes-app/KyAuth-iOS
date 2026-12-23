@@ -344,7 +344,7 @@ struct SignOnBusyTests {
         model.handleOpenURL(URL(string: "kyauth://signon?nonce=\(a)")!)
         #expect(model.signOnRequest?.nonce == a)
 
-        await model.approveSignOn(now: Date().addingTimeInterval(81))
+        await model.approveSignOn(now: { Date().addingTimeInterval(81) })
         #expect(model.signOnRequest == nil)
         #expect(model.signOnNotice == SignOnRefusal.expired.errorDescription)
         let written = try JSONSerialization.jsonObject(

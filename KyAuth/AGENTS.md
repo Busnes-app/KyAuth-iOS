@@ -11,7 +11,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - `App/`: `KyAuthApp` (scene phase, URL handling), `AppDelegate` (APNs, notifications), `AppModel`
   (all state and workflows; views only call it), `DemoMode` (App Store review demo data).
 - `Pairing/`: QR/link parsing, endpoint validation, `ManualPairing` (typed and store-review codes,
-  Krotri's server addresses), `PairingClient`, `PairingStore`,
+  Krotri's server addresses), `PairingClient`, `PairingStore`, `PendingPairing`,
   `DeviceSigningKey` (Secure Enclave), `AppAttestor` + `AttestationReason`, `PushStore`,
   `PushRefreshClient`.
 - `Mfa/`: push parsing, the signed response message, the pending-request store, `MfaResponseClient`.
@@ -90,11 +90,13 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   server. A Keychain read error or a value that does not decode throws; it never reads as "no
   pairings", so a write cannot drop one. Settings then says so, and Erase all data is the way out.
   `Keychain.set` changes an item in place and adds only a missing one; never delete first. Launch
-  removes keys whose pairing is not in the list (`PairingStore.removeOrphans`), only after reading it.
+  removes keys whose pairing is in neither list, paired or pending (`PairingStore.removeOrphans`), only
+  after reading both.
 - A push is opened with one pairing's keys and parsed against that same pairing. One that fits two
   pairings (only an unsealed one can) is ignored. Requests are kept
   per pairing; another server's never replaces the card on screen unless its notification is tapped.
-  A sign-on request uses the pairing whose server is its `issuer`.
+  A sign-on request uses the pairing whose server is its `issuer`, and only for the person it had when
+  the request arrived (`AppModel.signOnAccount`).
 - Release builds require HTTPS; debug builds also accept loopback HTTP.
 - HTTPS retains the challenge’s normal SSL/hostname/time/anchor evaluation, then
   checks every evaluated certificate including its anchor: actual RSA at least
@@ -115,12 +117,38 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   updates it in the same change, together with `Distribution/AppStore/app-privacy.md`.
 - Device key: Secure Enclave P-256, `.privateKeyUsage` + `.userPresence`, replaced at every pairing
   (`AppModel.replacePairing`: the new keys stay beside the old until the new pairing is saved). A
-  failure never removes the old pairing. Only a 4xx in KyIdentity's own form (`error` and
-  `error_description`) means nothing changed there. Every other failure after sending (`unconfirmed`:
+  failure never removes the old pairing. Only a 4xx with KyIdentity's own `registration_failed` or
+  `invalid_request`, never a 408 or 429, means nothing changed there. Every other failure after sending (`unconfirmed`:
   no answer, 5xx, a proxy's 4xx, an unverified reply, a reply not naming the code's account, a failed
-  save) marks the old pairing `mayHaveStopped`: the error and Settings say so until it is paired again
-  or the server accepts its signature. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
-- Every signature and every vault unlock takes exactly one Face ID / passcode check; the evaluated
+  save) leaves a `PendingPairing` with its keys beside the old pairing. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
+- Lost registration answer (contract: ky-launch `docs/kyauth/2026-12-22-device-registration-retry.md`):
+  no connection, a timeout or 502/503/504 sends the same bytes once more, at most 90 s after the first
+  request on `ContinuousClock`; any other status is an answer. Any 4xx to the retry is unclear, because
+  the first request may have paired the phone. The `PendingPairing` is saved before anything is sent.
+- Which key the server holds is asked with the signed push-address request, newest key first
+  (`AppModel.settlePairing`): before a sign-in answer or sign-on, and from Settings. After unlocking
+  there is only a notice, never a prompt nobody asked for. Never delete a key on an unclear answer: only after the server accepted another key,
+  after 401 `device_authentication_failed` on a pending pairing with no old one whose device ID the
+  server itself named (`PendingPairing.serverNamedDevice`), or when the person
+  removes it. A pairing without push keys is asked too; only a failed read is unclear. A first pairing learns its device ID only from a push sealed to its own keys that names
+  the code's user. A check stops, changing nothing, while a
+  pairing is being made or once any pairing differs from before its Face ID prompt (`PairingSnapshot`).
+- Refused under a device ID taken over from an older pairing, the new pairing stays: the server may
+  hold it under another ID. The text says that the old one no longer works and the new one is not
+  confirmed, never that the phone is not paired. Nothing is then signed for a waiting request
+  (`PairingCheck.refused`).
+- A pairing whose device key is gone (`DeviceKeyError.missing`; a failed read throws as itself) is
+  skipped, and the others are asked. It stays until the person removes it or pairs again.
+- `409 replayed_request` confirms the key but not the push address: `PushStore.requireReconnect` is
+  written before the pairing is saved, and its failure leaves everything unclear.
+- A sign-in request is answered only by the pairing with exactly the device ID it names
+  (`MfaChallengeStore.load` deletes any other). Pairing and request are compared again after the Face ID
+  wait, and the pairing once more before an ID token is handed over.
+- One pairing per server, by design: a pairing that gets its 200 replaces everything the phone held for
+  that server, also another person's. That person's device stays listed there until it is removed there.
+  Before anything is sent for another person, `AppModel.confirmReplacing` asks; Cancel changes nothing.
+- Every signature and every vault unlock takes exactly one Face ID / passcode check (one check covers
+  all keys asked about in one `checkPairing`); the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never
   touch the vault key, so they work while locked.
 - TOTP vault: AES-256-GCM file excluded from backup, key in a `.userPresence`,

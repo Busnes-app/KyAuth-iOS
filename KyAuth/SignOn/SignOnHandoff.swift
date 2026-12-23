@@ -24,8 +24,8 @@ struct SignOnRequest: Equatable {
     let issuer: String
     /// When the consumer wrote it; the consumer gives up on it 180 s later.
     let createdAt: Date
-    /// The pairing whose server is `issuer`.
-    var pairingId: String = PairingItem.legacyId
+    /// The person paired with `issuer` when the request arrived; nobody else may answer it.
+    let userId: String
 }
 
 enum SignOnResponse: Equatable {
@@ -111,11 +111,11 @@ struct SignOnHandoff {
             throw SignOnRefusal.refused("\(Brand.name) is not paired with \(Brand.identityName).", consumer)
         }
         let issuer = json["issuer"] as? String ?? ""
-        guard let account = usable.first(where: { sameIssuer(issuer, $0.serverUrl) }) else {
+        guard let account = usable.first(where: { sameIssuer(issuer, $0.serverUrl) }), let userId = account.userId else {
             throw SignOnRefusal.refused("\(Brand.name) is paired with a different \(Brand.identityName) server.", consumer)
         }
         return SignOnRequest(nonce: nonce, consumer: consumer, clientId: clientId, origin: origin, cnf: cnf, issuer: issuer,
-                             createdAt: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000), pairingId: account.id)
+                             createdAt: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000), userId: userId)
     }
 
     /// scheme, host, port and path must match; two unparseable values are not the same issuer.

@@ -27,7 +27,7 @@ struct LockView: View {
                     }
                     .themedProminentButton()
                     .controlSize(.large)
-                    if !model.isPaired && model.pendingChallenge == nil {
+                    if model.isUnpaired && model.pendingChallenge == nil {
                         Button("Try Demo") { model.startDemo() }
                     }
                 }

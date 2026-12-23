@@ -46,6 +46,14 @@ enum PushStore {
         try? KeychainCodable.save(state, key)
     }
 
+    /// Forgets what the server acknowledged. Unlike `update` it fails if that cannot be read or written.
+    static func requireReconnect(_ pairingId: String) throws {
+        guard let data = try Keychain.get(key) else { return }
+        var state = try JSONDecoder().decode(PushState.self, from: data)
+        guard state.registeredTokens.removeValue(forKey: pairingId) != nil else { return }
+        try KeychainCodable.save(state, key)
+    }
+
     static func clear() {
         Keychain.delete(key)
     }

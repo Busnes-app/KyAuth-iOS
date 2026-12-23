@@ -8,6 +8,8 @@ struct MfaChallenge: Codable, Equatable, Identifiable {
     let expiresAtEpochMs: Int64
     /// The pairing it came to, whose server and key answer it.
     var pairingId: String = PairingItem.legacyId
+    /// The device ID it names. Only a pairing with exactly this one answers it.
+    var deviceId: String?
 
     /// Two servers may use the same challenge ID.
     var id: String { "\(pairingId)/\(challengeId)" }
@@ -39,7 +41,8 @@ extension MfaChallenge {
             username: try values.decodeIfPresent(String.self, forKey: .username),
             purpose: try values.decode(String.self, forKey: .purpose),
             expiresAtEpochMs: try values.decode(Int64.self, forKey: .expiresAtEpochMs),
-            pairingId: try values.decodeIfPresent(String.self, forKey: .pairingId) ?? PairingItem.legacyId
+            pairingId: try values.decodeIfPresent(String.self, forKey: .pairingId) ?? PairingItem.legacyId,
+            deviceId: try values.decodeIfPresent(String.self, forKey: .deviceId)
         )
     }
 }
@@ -128,7 +131,8 @@ enum MfaPushParser {
             username: paired.username?.trimmedNonBlank ?? userId,
             purpose: purpose,
             expiresAtEpochMs: expiresAt,
-            pairingId: paired.id
+            pairingId: paired.id,
+            deviceId: paired.deviceId
         )
     }
 }
@@ -142,10 +146,15 @@ enum MfaChallengeStore {
         try? KeychainCodable.save(challenge, PairingItem.name(item, challenge.pairingId))
     }
 
-    static func load(_ pairingId: String, now: Date = Date()) -> MfaChallenge? {
-        guard let challenge = KeychainCodable.load(MfaChallenge.self, PairingItem.name(item, pairingId)) else { return nil }
-        if challenge.isExpired(now: now) {
-            clear(pairingId)
+    private static func stored(_ pairingId: String) -> MfaChallenge? {
+        KeychainCodable.load(MfaChallenge.self, PairingItem.name(item, pairingId))
+    }
+
+    /// Deletes one that has expired, that names no device, or that names another than this pairing's.
+    static func load(_ pairing: PairedAccount, now: Date = Date()) -> MfaChallenge? {
+        guard let challenge = stored(pairing.id) else { return nil }
+        if challenge.isExpired(now: now) || challenge.deviceId != pairing.deviceId {
+            clear(pairing.id)
             return nil
         }
         return challenge
@@ -153,8 +162,8 @@ enum MfaChallengeStore {
 
     /// The request to show: `pairingId`'s, so another server's never takes the card over, else the one
     /// that expires first.
-    static func next(for accounts: [PairedAccount], preferring pairingId: String?) -> MfaChallenge? {
-        let pending = accounts.compactMap { load($0.id) }
+    static func next(for pairings: [PairedAccount], preferring pairingId: String?) -> MfaChallenge? {
+        let pending = pairings.compactMap { load($0) }
         return pending.first { $0.pairingId == pairingId } ?? pending.min { $0.expiresAtEpochMs < $1.expiresAtEpochMs }
     }
 
@@ -163,6 +172,6 @@ enum MfaChallengeStore {
     }
 
     static func clear(_ challenge: MfaChallenge) {
-        if load(challenge.pairingId)?.challengeId == challenge.challengeId { clear(challenge.pairingId) }
+        if stored(challenge.pairingId)?.challengeId == challenge.challengeId { clear(challenge.pairingId) }
     }
 }

@@ -34,7 +34,16 @@ struct PairingView: View {
     var body: some View {
         NavigationStack {
             ThemedForm {
-                if let scanned = draft.wrappedValue.scanned {
+                if let question = model.replacementQuestion {
+                    Section {
+                        StatusLabel("Another person uses this device", .warning)
+                        Text(question.text)
+                        Button("Cancel") { model.answerReplacement(false) }
+                            .themedProminentButton()
+                            .keyboardShortcut(.defaultAction)
+                        Button("Replace Their Pairing", role: .destructive) { model.answerReplacement(true) }
+                    }
+                } else if let scanned = draft.wrappedValue.scanned {
                     Section {
                         Button("Pair with \(MfaMessage.host(scanned.serverUrl))") { run(scanned) }
                     } footer: {
@@ -43,17 +52,15 @@ struct PairingView: View {
                 } else {
                     entryOptions
                 }
-                Section {
-                    TextField("Device name", text: draft.deviceName, prompt: Text("Device name").placeholderStyle())
-                } footer: {
-                    Text("Shown on the \(Brand.identityName) devices page.").sectionFooterStyle()
+                if model.replacementQuestion == nil {
+                    deviceName
                 }
                 if let error {
                     Section { StatusLabel(error, .danger) }
                 }
             }
-            .disabled(working)
-            .overlay { if working { ProgressView("Pairing…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
+            .disabled(working && model.replacementQuestion == nil)
+            .overlay { if working, model.replacementQuestion == nil { ProgressView("Pairing…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -84,6 +91,14 @@ struct PairingView: View {
             if model.pairingDraft == nil { model.pairingDraft = newDraft }
         }
         .onDisappear { model.pairingFormClosed() }
+    }
+
+    private var deviceName: some View {
+        Section {
+            TextField("Device name", text: draft.deviceName, prompt: Text("Device name").placeholderStyle())
+        } footer: {
+            Text("Shown on the \(Brand.identityName) devices page.").sectionFooterStyle()
+        }
     }
 
     @ViewBuilder
@@ -214,7 +229,7 @@ struct SignOnSheet: View {
 
     private var message: String {
         let relay = request.origin.replacingOccurrences(of: "https://", with: "")
-        let account = model.account(request.pairingId)
+        let account = model.signOnAccount(request)
         let user = account?.username ?? account?.userId ?? "your account"
         let identity = account?.host ?? Brand.identityName
         return "\(request.consumer.name) at \(relay) wants to sign in as \(user) at \(identity)."

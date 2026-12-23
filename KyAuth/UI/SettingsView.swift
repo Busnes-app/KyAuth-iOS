@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var pairing: PairingSheet?
     @State private var showPinSetup = false
     @State private var unpairing: PairedAccount?
+    @State private var removing: PendingPairing?
     @State private var confirmErase = false
     @State private var notificationStatus: UNAuthorizationStatus?
 
@@ -114,6 +115,15 @@ struct SettingsView: View {
             } message: { _ in
                 Text("This device will stop receiving that server's sign-in requests, and its device key is deleted. Other servers stay paired. Remove the device on the \(Brand.identityName) devices page too.")
             }
+            .confirmationDialog(
+                "Remove the unconfirmed pairing with \(removing?.host ?? "")?",
+                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                titleVisibility: .visible, presenting: removing
+            ) { pending in
+                Button("Remove", role: .destructive) { model.removePending(pending) }
+            } message: { _ in
+                Text("Its keys are deleted from this device. If the server did pair this device, it keeps asking it to approve sign-ins, and you need another way to sign in until you remove the device on the \(Brand.identityName) devices page.")
+            }
             .confirmationDialog("Erase all \(Brand.name) data?", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("Erase All Data", role: .destructive) { model.eraseAllData() }
             } message: {
@@ -129,11 +139,23 @@ struct SettingsView: View {
         if let error = model.pairingsError {
             Section { StatusLabel(error, .danger) } header: { Text("Pairings").sectionHeaderStyle() }
         }
+        ForEach(model.pendingPairings) { pending in
+            Section {
+                StatusLabel("Not confirmed yet", .warning)
+                LabeledContent("Server", value: pending.host)
+                LabeledContent("Account", value: pending.username ?? pending.userId)
+                if model.canCheckPairing(on: pending.serverUrl) {
+                    Button { Task { await model.checkPairing(on: pending.serverUrl) } } label: { SettingsRowLabel("Check again") }
+                }
+                Button("Remove", role: .destructive) { removing = pending }
+            } header: {
+                Text("New pairing").sectionHeaderStyle()
+            } footer: {
+                Text(model.pairingStatus(on: pending.serverUrl) ?? AppModel.unconfirmedText(pending)).sectionFooterStyle()
+            }
+        }
         ForEach(model.accounts) { account in
             Section {
-                if account.mayHaveStopped {
-                    StatusLabel("This pairing may no longer work. If sign-in requests stop arriving, pair again.", .warning)
-                }
                 LabeledContent("Server", value: account.host)
                 LabeledContent("Account", value: account.username ?? account.userId ?? "Unknown")
                 LabeledContent("Device", value: account.deviceName)
