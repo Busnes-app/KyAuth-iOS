@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Testing
 @testable import KyAuth
 
@@ -175,7 +176,7 @@ extension MultiServerKeychainTests {
         /// The server holds `key`; every question is recorded.
         private func check(_ model: AppModel, holds key: String?, otherwise: KeyAnswer = .notHeld) async -> [String] {
             var asked: [String] = []
-            await model.settlePairing(on: server, pushToken: "t") { one in
+            await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { one in
                 asked.append(one.id)
                 #expect(one.deviceId == "d-1")
                 return one.id == key ? .held : otherwise
@@ -328,7 +329,7 @@ extension MultiServerKeychainTests {
                 let model = try pairedPhone()
                 try await unclear(pending(), model)
                 var asked = 0
-                await model.settlePairing(on: server, pushToken: "t") { _ in
+                await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { _ in
                     asked += 1
                     try? await unclear(pending("newer"), model)
                     return answer
@@ -342,7 +343,7 @@ extension MultiServerKeychainTests {
             defer { Self.clean() }
             let model = try pairedPhone()
             try await unclear(pending(), model)
-            await model.settlePairing(on: server, pushToken: "t") { one in
+            await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { one in
                 guard one.id == "old" else { return .notHeld }
                 model.unpair(old)
                 return .held
@@ -351,6 +352,45 @@ extension MultiServerKeychainTests {
             #expect(restarted().pendingPairings == [pending()])
             #expect(try hasKeys("new"))
             #expect(try !hasKeys("old"))
+        }
+
+        /// A registration that starts while the person is at the Face ID prompt has a key the check knows nothing of.
+        @Test func aRegistrationDuringTheFaceIDWaitStopsTheCheck() async throws {
+            defer { Self.clean() }
+            _ = try pairedPhone()
+            let model = pushReady()
+            try await unclear(pending(), model)
+            // Saved by the time the prompt closes.
+            model.evaluatePresence = { _ in
+                try await self.unclear(self.pending("newer"), model)
+                return LAContext()
+            }
+            #expect(await model.checkPairing(on: server))
+            #expect(model.pairingStatus(on: server) == nil, "the server was asked")
+            #expect(model.pendingPairings.map(\.id) == ["newer", "new"])
+            for id in ["old", "new", "newer"] { #expect(try hasKeys(id)) }
+
+            // Still on its way: here it waits for the answer about another person.
+            for startsDuringTheQuestion in [false, true] {
+                var asked = 0
+                var registration: Task<Void, Never>?
+                func start() async {
+                    registration = Task { try? await model.pair(QrPairing(serverUrl: server, pinCode: "123456", userId: "u-2"), deviceName: "iPhone") }
+                    for _ in 0..<1000 where model.replacementQuestion == nil { try? await Task.sleep(for: .milliseconds(5)) }
+                    #expect(model.replacementQuestion != nil)
+                }
+                if !startsDuringTheQuestion { await start() }
+                await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { _ in
+                    asked += 1
+                    if startsDuringTheQuestion { await start() }
+                    return .held
+                }
+                #expect(asked == (startsDuringTheQuestion ? 1 : 0))
+                #expect(model.accounts == [old] && model.pendingPairings.count == 2)
+                model.answerReplacement(false)
+                await registration?.value
+                for id in ["old", "new", "newer"] { #expect(try hasKeys(id)) }
+            }
         }
 
         /// A proxy's or a captive portal's page is not KyIdentity's answer. Checked on a first pairing, where
@@ -407,6 +447,76 @@ extension MultiServerKeychainTests {
                 with: Data(contentsOf: root.appendingPathComponent("responses/\(nonce).json"))
             ) as? [String: Any]
             #expect(written?["status"] as? String == "error")
+        }
+
+        // MARK: Another person
+
+        /// Pairs `user` through the form's own path and answers the question, if one is asked.
+        private func pair(_ user: String, _ model: AppModel, answer: Bool) async throws -> (asked: ReplacementQuestion?, sent: Int, error: Error?) {
+            var sent = 0
+            model.pairingClient.pause = {}
+            model.pairingClient.send = { _, _, _ in
+                sent += 1
+                return HTTPResponse(status: 400, body: Data(#"{"error":"registration_failed","error_description":"no"}"#.utf8))
+            }
+            let pairing = try QrPairing(serverUrl: server, pinCode: "123456", userId: user)
+            var result: Error?
+            var done = false
+            let task = Task {
+                do { try await model.pair(pairing, deviceName: "iPhone") } catch { result = error }
+                done = true
+            }
+            while !done, model.replacementQuestion == nil { try await Task.sleep(for: .milliseconds(5)) }
+            let asked = model.replacementQuestion
+            #expect(sent == 0 || asked == nil)
+            if asked != nil { model.answerReplacement(answer) }
+            await task.value
+            #expect(model.replacementQuestion == nil && !model.isPairing)
+            return (asked, sent, result)
+        }
+
+        private func pushReady() -> AppModel { AppModel(pushState: PushState(latestToken: "t")) }
+
+        @Test func pairingAnotherPersonAsksFirstAndCancelChangesNothing() async throws {
+            defer { Self.clean() }
+            _ = try pairedPhone()
+            let model = pushReady()
+            let before = Keychain.accounts().sorted()
+            let result = try await pair("u-2", model, answer: false)
+            #expect(result.asked == ReplacementQuestion(host: "id.example.com", people: ["u-1"]))
+            #expect(result.error is PairingDeclined)
+            #expect(result.sent == 0)
+            #expect(Keychain.accounts().sorted() == before)
+            #expect(model.accounts == [old] && model.pendingPairings.isEmpty)
+            #expect(try hasKeys("old"))
+        }
+
+        @Test func anUnconfirmedPairingOfAnotherPersonIsAskedAboutToo() async throws {
+            defer { Self.clean() }
+            let model = pushReady()
+            try await unclear(pending(deviceId: nil), model)
+            let result = try await pair("u-2", model, answer: false)
+            #expect(result.asked?.people == ["u-1"])
+            #expect(restarted().pendingPairings == [pending(deviceId: nil)])
+            #expect(try hasKeys("new"))
+        }
+
+        /// Confirmed, it goes on as for anybody; the simulator without a passcode stops at the next step.
+        @Test func aConfirmedReplacementGoesOn() async throws {
+            defer { Self.clean() }
+            _ = try pairedPhone()
+            let result = try await pair("u-2", pushReady(), answer: true)
+            #expect(result.asked != nil)
+            #expect(result.error != nil && !(result.error is PairingDeclined))
+            #expect(try hasKeys("old"))
+        }
+
+        @Test func theSamePersonIsNotAsked() async throws {
+            defer { Self.clean() }
+            _ = try pairedPhone()
+            let result = try await pair("u-1", pushReady(), answer: false)
+            #expect(result.asked == nil)
+            #expect(!(result.error is PairingDeclined))
         }
 
         // MARK: First pairing

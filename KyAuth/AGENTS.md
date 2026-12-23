@@ -130,9 +130,11 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   from Settings. Never delete a key on an unclear answer: only after the server accepted another key,
   after 401 `device_authentication_failed` on a pending pairing with no old one, or when the person
   removes it. A first pairing learns its device ID only from a push sealed to its own keys that names
-  the code's user. An answer is dropped if any pairing changed while its question was out.
+  the code's user. A check stops, changing nothing, while a
+  pairing is being made or once any pairing differs from before its Face ID prompt (`PairingSnapshot`).
 - One pairing per server, by design: a pairing that gets its 200 replaces everything the phone held for
   that server, also another person's. That person's device stays listed there until it is removed there.
+  Before anything is sent for another person, `AppModel.confirmReplacing` asks; Cancel changes nothing.
 - Every signature and every vault unlock takes exactly one Face ID / passcode check (one check covers
   all keys asked about in one `checkPairing`); the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never

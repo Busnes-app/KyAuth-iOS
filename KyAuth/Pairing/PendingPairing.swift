@@ -21,6 +21,21 @@ struct PendingPairing: Codable, Equatable, Identifiable {
     var host: String { MfaMessage.host(serverUrl) }
 }
 
+/// The person kept the pairing they have.
+struct PairingDeclined: Error {}
+
+/// Another person is paired with the server a new pairing is for, and would lose this phone.
+struct ReplacementQuestion: Equatable {
+    let host: String
+    /// By the names saved on this phone.
+    let people: [String]
+
+    var text: String {
+        let names = people.formatted(.list(type: .and).locale(Locale(identifier: "en")))
+        return "This device is paired with \(host) for \(names). If you continue, it will no longer approve their sign-ins. They will then need another way to sign in, or a recovery code."
+    }
+}
+
 /// The unconfirmed pairings, newest first. Like the pairings, a list that cannot be read throws.
 enum PendingPairingStore {
     private static let key = "pending-pairings"

@@ -58,6 +58,13 @@ final class AppModel {
     /// A pairing is talking to Apple Push or KyIdentity. Held here, not in the form, because a lock
     /// rebuilds the form while the pairing goes on.
     private(set) var isPairing = false
+    /// Whose pairing the one being made would replace, while it waits for the person's answer.
+    private(set) var replacementQuestion: ReplacementQuestion?
+    private var replacementAnswer: CheckedContinuation<Bool, Never>?
+    /// Sends the registration; tests record it.
+    var pairingClient = PairingClient()
+    /// Face ID or the passcode, before a check; tests stand in for it.
+    var evaluatePresence: (String) async throws -> LAContext = { try await UserPresence.evaluate(reason: $0) }
     /// Bumped by unpair and erase, so a pairing still in flight cannot save itself afterwards.
     private var pairingGeneration = 0
     /// The lock screen prompts on its own only at launch and after leaving KyAuth, never after Lock,
@@ -361,6 +368,8 @@ final class AppModel {
         do {
             let generation = pairingGeneration
             try await register(try await credential(), deviceName: deviceName, generation: generation)
+        } catch let declined as PairingDeclined {
+            throw declined // the person's own choice: nothing to report
         } catch {
             // A form closed while pairing went on has nowhere to show it, and the server may be unpaired.
             if pairingDraft == nil { notice = error.localizedDescription }
@@ -378,15 +387,20 @@ final class AppModel {
         }
         let pushToken = try await pushTokenForPairing()
         try stillWanted()
-        // The code may have expired while the form waited for a tap or for Apple Push: refuse it
-        // before the working pairing is cleared.
-        if let expires = pairing.expiresAtEpochSeconds, expires <= Int64(Date().timeIntervalSince1970) {
-            throw PairingError.invalid("Pairing credential has expired")
+        // The code may have expired while the form waited for a tap, an answer or Apple Push.
+        func refuseExpired() throws {
+            if let expires = pairing.expiresAtEpochSeconds, expires <= Int64(Date().timeIntervalSince1970) {
+                throw PairingError.invalid("Pairing credential has expired")
+            }
         }
-        guard UserPresence.deviceHasPasscode else { throw UserPresenceError.noPasscode }
+        try refuseExpired()
         // Read again: a list that could not be read must not be replaced by this one pairing.
         accounts = try PairingStore.accounts()
         pendingPairings = try PendingPairingStore.all().filter { account($0.id) == nil }
+        try await confirmReplacing(for: pairing)
+        try stillWanted()
+        try refuseExpired()
+        guard UserPresence.deviceHasPasscode else { throw UserPresenceError.noPasscode }
         let id = PairingStore.newId(in: accounts, pending: pendingPairings)
         let deviceIdentifier = try PairingStore.deviceIdentifier(for: pairing.serverUrl)
         do {
@@ -405,7 +419,7 @@ final class AppModel {
                 username: pairing.username?.trimmedNonBlank, deviceName: deviceName, deviceId: known
             )
             try await replacePairing(pending, pushToken: pushToken, stillWanted: stillWanted) {
-                try await PairingClient().register(
+                try await pairingClient.register(
                     pairing: pairing,
                     deviceName: deviceName,
                     deviceIdentifier: deviceIdentifier,
@@ -425,6 +439,29 @@ final class AppModel {
             if !pendingPairings.contains(where: { $0.id == id }) { deleteItems(id) }
             throw error
         }
+    }
+
+    /// One pairing per server: a new one deletes the key of whoever was paired there. For another person that
+    /// may be the only way to approve sign-ins, so it is asked before anything is sent. A pairing that names
+    /// no account counts as another person's. Throws `PairingDeclined` when the answer is no.
+    private func confirmReplacing(for pairing: QrPairing) async throws {
+        let userId = pairing.userId?.trimmedNonBlank
+        let others = accounts.filter { $0.isOn(pairing.serverUrl) && ($0.userId == nil || $0.userId != userId) }
+            .map { $0.username ?? $0.userId ?? "an account saved without a name" }
+            + pending(on: pairing.serverUrl).filter { $0.userId != userId }.map { $0.username ?? $0.userId }
+        guard !others.isEmpty else { return }
+        replacementQuestion = ReplacementQuestion(
+            host: MfaMessage.host(pairing.serverUrl),
+            people: others.enumerated().filter { others.firstIndex(of: $1) == $0 }.map(\.element)
+        )
+        let replace = await withCheckedContinuation { replacementAnswer = $0 }
+        guard replace else { throw PairingDeclined() }
+    }
+
+    func answerReplacement(_ replace: Bool) {
+        replacementQuestion = nil
+        replacementAnswer?.resume(returning: replace)
+        replacementAnswer = nil
     }
 
     /// Registers and saves the new pairing in place of everything this server had. `pending` is saved before
@@ -526,6 +563,18 @@ final class AppModel {
         }
     }
 
+    /// Everything an answer about keys is judged against. Taken before the person is asked for Face ID, so
+    /// nothing that starts during that wait goes unnoticed.
+    struct PairingSnapshot: Equatable {
+        fileprivate let accounts: [PairedAccount]
+        fileprivate let pending: [PendingPairing]
+        fileprivate let generation: Int
+    }
+
+    func pairingSnapshot() -> PairingSnapshot {
+        PairingSnapshot(accounts: accounts, pending: pendingPairings, generation: pairingGeneration)
+    }
+
     /// Asks the server which key it holds, with one Face ID / passcode check for all of this server's keys.
     /// False when the person cancelled.
     @discardableResult
@@ -535,10 +584,11 @@ final class AppModel {
             pairingStatus[Self.originKey(serverUrl)] = "Apple Push has not answered yet. Try again in a moment."
             return true
         }
+        let before = pairingSnapshot()
         do {
-            let context = try await UserPresence.evaluate(reason: "Check the pairing with \(MfaMessage.host(serverUrl))")
+            let context = try await evaluatePresence("Check the pairing with \(MfaMessage.host(serverUrl))")
             defer { context.invalidate() }
-            await settlePairing(on: serverUrl, pushToken: token) { candidate in
+            await settlePairing(on: serverUrl, pushToken: token, since: before) { candidate in
                 let issuedAt = Int64(Date().timeIntervalSince1970 * 1000)
                 guard let keys = try? PushKeyStore.load(candidate.id),
                       let message = try? PushRefreshClient.message(
@@ -562,19 +612,21 @@ final class AppModel {
 
     /// The newest key first. A key is deleted only once the server accepted another one, or refused a first
     /// pairing under the device ID the server itself named.
-    func settlePairing(on serverUrl: String, pushToken: String, ask: (PairedAccount) async -> KeyAnswer) async {
+    /// Stops, changing nothing, once a pairing is being made or anything differs from `before`: the server may
+    /// already hold a key this check does not know. The next check asks again.
+    func settlePairing(
+        on serverUrl: String, pushToken: String, since before: PairingSnapshot, ask: (PairedAccount) async -> KeyAnswer
+    ) async {
+        func unchanged() -> Bool { !isPairing && pairingSnapshot() == before }
         let origin = Self.originKey(serverUrl)
-        let generation = pairingGeneration
-        let before = (accounts: accounts, pending: pendingPairings)
         let asked = pending(on: serverUrl).filter { $0.deviceId != nil }
         guard !asked.isEmpty else { return }
         // The old pairing is the same device at the server only under the same ID: another person's is not.
         let old = accounts.first { one in one.isOn(serverUrl) && asked.contains { $0.deviceId == one.deviceId } }
         for candidate in asked.map({ $0.account(deviceId: $0.deviceId ?? "") }) + (old.map { [$0] } ?? []) {
+            guard unchanged() else { return }
             let answer = await ask(candidate)
-            // Paired again, removed or erased while the question was out: the answer is about keys that are
-            // no longer all there are. The next check asks again.
-            guard generation == pairingGeneration, accounts == before.accounts, pendingPairings == before.pending else { return }
+            guard unchanged() else { return }
             switch answer {
             case .held:
                 do {
@@ -626,6 +678,7 @@ final class AppModel {
     /// The pairing form closed. A lock is not a close: the form comes back after unlocking.
     func pairingFormClosed() {
         guard lockState != .locked else { return }
+        answerReplacement(false)
         pairingDraft = nil
         resumePairing = false
     }
@@ -1022,6 +1075,7 @@ final class AppModel {
     func eraseAllData() {
         pairingGeneration += 1
         lock()
+        answerReplacement(false)
         LocalWipe.eraseAll()
         pairingDraft = nil
         resumePairing = false
