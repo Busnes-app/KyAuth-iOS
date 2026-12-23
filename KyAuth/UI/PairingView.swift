@@ -214,7 +214,7 @@ struct SignOnSheet: View {
 
     private var message: String {
         let relay = request.origin.replacingOccurrences(of: "https://", with: "")
-        let account = model.account(request.pairingId)
+        let account = model.signOnAccount(request)
         let user = account?.username ?? account?.userId ?? "your account"
         let identity = account?.host ?? Brand.identityName
         return "\(request.consumer.name) at \(relay) wants to sign in as \(user) at \(identity)."

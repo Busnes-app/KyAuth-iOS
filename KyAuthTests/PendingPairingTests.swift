@@ -65,6 +65,16 @@ struct RegistrationRetryTests {
         await #expect(throws: PairingError.invalid("invalid or expired pairing token")) { try await register(Server([.success(Self.refused)])) }
     }
 
+    /// Nor is a gateway's 4xx a refusal: the keys are kept.
+    @Test func aRefusalNotInKyIdentitysFormIsUnclear() async {
+        for status in [400, 401, 403, 404, 409] {
+            for body in ["", "<html></html>", "{}", #"{"error":"x"}"#] {
+                let server = Server([.success(HTTPResponse(status: status, body: Data(body.utf8)))])
+                await #expect("\(status) \(body)", performing: { try await register(server) }, throws: { if case PairingError.unconfirmed = $0 { true } else { false } })
+            }
+        }
+    }
+
     @Test func aRefusedOrLostRetryIsUnclearAndTheLast() async {
         for second in [Result<HTTPResponse, HTTPError>.success(Self.refused), .failure(.unreachable), .success(gateway(503)), .success(HTTPResponse(status: 429, body: Data()))] {
             let server = Server([.failure(.unreachable), second, .success(Self.paired)])
@@ -308,6 +318,95 @@ extension MultiServerKeychainTests {
             try await unclear(pending(user: "u-2", deviceId: nil), model)
             #expect(await check(model, holds: "old").isEmpty)
             #expect(model.accounts == [old] && model.pendingPairings.count == 1)
+        }
+
+        /// Whatever changed while the question was out, its late answer changes nothing.
+        @Test func aLateAnswerIsDropped() async throws {
+            // Paired once more meanwhile, for the same person.
+            for answer in [KeyAnswer.held, .notHeld] {
+                defer { Self.clean() }
+                let model = try pairedPhone()
+                try await unclear(pending(), model)
+                var asked = 0
+                await model.settlePairing(on: server, pushToken: "t") { _ in
+                    asked += 1
+                    try? await unclear(pending("newer"), model)
+                    return answer
+                }
+                #expect(asked == 1)
+                #expect(restarted().accounts == [old])
+                #expect(restarted().pendingPairings == [pending("newer"), pending()])
+                for id in ["old", "new", "newer"] { #expect(try hasKeys(id)) }
+            }
+            // The old pairing was removed meanwhile: it does not come back, and the new key stays.
+            defer { Self.clean() }
+            let model = try pairedPhone()
+            try await unclear(pending(), model)
+            await model.settlePairing(on: server, pushToken: "t") { one in
+                guard one.id == "old" else { return .notHeld }
+                model.unpair(old)
+                return .held
+            }
+            #expect(restarted().accounts.isEmpty)
+            #expect(restarted().pendingPairings == [pending()])
+            #expect(try hasKeys("new"))
+            #expect(try !hasKeys("old"))
+        }
+
+        /// A proxy's or a captive portal's page is not KyIdentity's answer. Checked on a first pairing, where
+        /// KyIdentity's own 401 does delete the key.
+        @Test func anAnswerNotInKyIdentitysFormDeletesNothing() async throws {
+            defer { Self.clean() }
+            let model = restarted()
+            try await unclear(pending(), model)
+            for status in [400, 401, 403, 404, 407, 409, 429] {
+                for body in ["", "<html><body>Sign in</body></html>", "{}", #"{"error":"unauthorized"}"#] {
+                    let answer = KeyAnswer(HTTPResponse(status: status, body: Data(body.utf8)))
+                    _ = await check(model, holds: nil, otherwise: answer)
+                    #expect(restarted().pendingPairings == [pending()], "\(status) \(body)")
+                    #expect(try hasKeys("new"))
+                }
+            }
+            _ = await check(model, holds: nil, otherwise: KeyAnswer(HTTPResponse(status: 401, body: Data(#"{"error":"device_authentication_failed"}"#.utf8))))
+            #expect(try !hasKeys("new"))
+        }
+
+        /// Pairing again put another person on that server while a sign-in was waiting.
+        @Test func aWaitingSignOnNeverGoesToAnotherPerson() async throws {
+            defer { Self.clean() }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            _ = try pairedPhone()
+            let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+            let nonce = String(repeating: "A", count: 43)
+            let json: [String: Any] = [
+                "v": 1, "nonce": nonce, "consumer": "org.kysecurity.mail", "clientId": "kypost",
+                "origin": "https://relay.example.com", "issuer": server, "createdAtMs": Int64(Date().timeIntervalSince1970 * 1000),
+            ]
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("requests"), withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: json).write(to: root.appendingPathComponent("requests/\(nonce).json"))
+            model.handleOpenURL(URL(string: "kyauth://signon?nonce=\(nonce)")!)
+            let request = try #require(model.signOnRequest)
+            #expect(model.signOnAccount(request) == old)
+
+            // The same person's newer pairing may answer it.
+            let same = pending().account(deviceId: "d-1")
+            try saveKeys("new")
+            try await model.replacePairing(pending(), pushToken: "t") { same }
+            #expect(model.signOnAccount(request) == same)
+
+            let other = pending("newer", user: "u-2").account(deviceId: "d-2")
+            try saveKeys("newer")
+            try await model.replacePairing(pending("newer", user: "u-2"), pushToken: "t") { other }
+            #expect(model.accounts == [other])
+            // Required: approving would otherwise wait for a Face ID prompt.
+            try #require(model.signOnAccount(request) == nil)
+            await model.approveSignOn()
+            #expect(model.signOnRequest == nil)
+            let written = try JSONSerialization.jsonObject(
+                with: Data(contentsOf: root.appendingPathComponent("responses/\(nonce).json"))
+            ) as? [String: Any]
+            #expect(written?["status"] as? String == "error")
         }
 
         // MARK: First pairing

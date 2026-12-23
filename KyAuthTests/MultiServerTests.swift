@@ -375,8 +375,9 @@ struct MultiServerSignOnTests {
 
     @Test func theIssuerPicksThePairing() throws {
         let paired = [account("https://id.krotri.app"), account("https://id.example.com", id: "second")]
-        func pairing(_ issuer: String) throws -> String {
-            try SignOnHandoff.validate(request(issuer: issuer), nonce: nonce, paired: paired, now: Date()).pairingId
+        let model = AppModel(accounts: paired, pushState: PushState())
+        func pairing(_ issuer: String) throws -> String? {
+            model.signOnAccount(try SignOnHandoff.validate(request(issuer: issuer), nonce: nonce, paired: paired, now: Date()))?.id
         }
         #expect(try pairing("https://id.krotri.app") == PairingItem.legacyId)
         #expect(try pairing("https://id.example.com/") == "second")

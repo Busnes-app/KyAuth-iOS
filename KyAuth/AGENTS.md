@@ -95,7 +95,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - A push is opened with one pairing's keys and parsed against that same pairing. One that fits two
   pairings (only an unsealed one can) is ignored. Requests are kept
   per pairing; another server's never replaces the card on screen unless its notification is tapped.
-  A sign-on request uses the pairing whose server is its `issuer`.
+  A sign-on request uses the pairing whose server is its `issuer`, and only for the person it had when
+  the request arrived (`AppModel.signOnAccount`).
 - Release builds require HTTPS; debug builds also accept loopback HTTP.
 - HTTPS retains the challenge’s normal SSL/hostname/time/anchor evaluation, then
   checks every evaluated certificate including its anchor: actual RSA at least
@@ -129,7 +130,9 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   from Settings. Never delete a key on an unclear answer: only after the server accepted another key,
   after 401 `device_authentication_failed` on a pending pairing with no old one, or when the person
   removes it. A first pairing learns its device ID only from a push sealed to its own keys that names
-  the code's user.
+  the code's user. An answer is dropped if any pairing changed while its question was out.
+- One pairing per server, by design: a pairing that gets its 200 replaces everything the phone held for
+  that server, also another person's. That person's device stays listed there until it is removed there.
 - Every signature and every vault unlock takes exactly one Face ID / passcode check (one check covers
   all keys asked about in one `checkPairing`); the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never

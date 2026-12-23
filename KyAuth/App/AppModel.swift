@@ -564,14 +564,17 @@ final class AppModel {
     /// pairing under the device ID the server itself named.
     func settlePairing(on serverUrl: String, pushToken: String, ask: (PairedAccount) async -> KeyAnswer) async {
         let origin = Self.originKey(serverUrl)
+        let generation = pairingGeneration
+        let before = (accounts: accounts, pending: pendingPairings)
         let asked = pending(on: serverUrl).filter { $0.deviceId != nil }
         guard !asked.isEmpty else { return }
         // The old pairing is the same device at the server only under the same ID: another person's is not.
         let old = accounts.first { one in one.isOn(serverUrl) && asked.contains { $0.deviceId == one.deviceId } }
         for candidate in asked.map({ $0.account(deviceId: $0.deviceId ?? "") }) + (old.map { [$0] } ?? []) {
             let answer = await ask(candidate)
-            // Removed, erased or paired again while the question was out.
-            guard asked.allSatisfy(pendingPairings.contains) else { return }
+            // Paired again, removed or erased while the question was out: the answer is about keys that are
+            // no longer all there are. The next check asks again.
+            guard generation == pairingGeneration, accounts == before.accounts, pendingPairings == before.pending else { return }
             switch answer {
             case .held:
                 do {
@@ -683,7 +686,7 @@ final class AppModel {
                 guard await reconnectPush(account) else { return }
             }
         }
-        notice = "Sign-in requests reconnected"
+        if !needsPushRefresh { notice = "Sign-in requests reconnected" }
     }
 
     private func reconnectPush(_ account: PairedAccount) async -> Bool {
@@ -894,14 +897,23 @@ final class AppModel {
         }
     }
 
+    /// Whoever was asked, on that server. Not by pairing id: a check can confirm a newer pairing of the same
+    /// person, and pairing again can put another person in its place.
+    func signOnAccount(_ request: SignOnRequest) -> PairedAccount? {
+        accounts.first { $0.isOn(request.issuer) && $0.userId == request.userId }
+    }
+
     func approveSignOn(now: Date = Date()) async {
         if let request = signOnRequest, canCheckPairing(on: request.issuer) {
             guard await checkPairing(on: request.issuer) else { return cancelSignOn() }
         }
-        // By server: confirming a newer pairing just now gave it another id.
-        guard let request = signOnRequest, let account = account(request.pairingId) ?? accounts.first(where: { $0.isOn(request.issuer) }),
-              let userId = account.userId
-        else { return }
+        guard let request = signOnRequest else { return }
+        guard let account = signOnAccount(request), let userId = account.userId else {
+            return finishSignOn(
+                .error("The pairing changed while this request was waiting. Start the sign-in again."),
+                nonce: request.nonce, consumer: request.consumer
+            )
+        }
         // Its consumer stopped waiting: an ID token for it would be thrown away.
         if now.timeIntervalSince(request.createdAt) > Self.consumerWait {
             let expired = SignOnRefusal.expired.errorDescription ?? ""
