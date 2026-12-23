@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes the names users see from Brand/brand-build.json into the build.
 
-Brand/brand-build.json is ky-ui's generated build input (`node <ky-ui>/scripts/brand.mjs
-[brand.json] > Brand/brand-build.json`, Node 26). Run this, then commit what it writes;
+Brand/brand-build.json is ky-ui's generated build input for the Krotri profile
+(`KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > Brand/brand-build.json`, Node 26). Run this, then commit what it writes;
 `--check` fails if anything is stale. Bundle IDs, the App Group, Keychain names,
 PRODUCT_NAME and the kyauth:// scheme are identities, not names, and stay as they are."""
 

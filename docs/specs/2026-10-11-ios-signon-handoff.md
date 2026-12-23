@@ -42,7 +42,7 @@ Request:
   assertion claims, KyIdentity copies it into the ID token, and the relay's
   `/api/auth/native/signon` requires a signature by that key. Omitted by older consumers.
 - `issuer`: the KyIdentity URL from the relay's `/api/auth/sso-config`. KyAuth refuses unless it
-  is the paired KyIdentity (same scheme, host, port and path). This replaces Android KyPost's
+  is a paired KyIdentity, and signs with that pairing's key (same scheme, host, port and path). This replaces Android KyPost's
   account `server_url` check, which iOS cannot read across apps.
 
 Response, exactly one of:

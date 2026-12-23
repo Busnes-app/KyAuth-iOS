@@ -10,7 +10,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 
 - `App/`: `KyAuthApp` (scene phase, URL handling), `AppDelegate` (APNs, notifications), `AppModel`
   (all state and workflows; views only call it), `DemoMode` (App Store review demo data).
-- `Pairing/`: QR/link parsing, endpoint validation, `PairingClient`, `PairingStore`,
+- `Pairing/`: QR/link parsing, endpoint validation, `ManualPairing` (typed and store-review codes,
+  Krotri's server addresses), `PairingClient`, `PairingStore`,
   `DeviceSigningKey` (Secure Enclave), `AppAttestor` + `AttestationReason`, `PushStore`,
   `PushRefreshClient`.
 - `Mfa/`: push parsing, the signed response message, the pending-request store, `MfaResponseClient`.
@@ -56,7 +57,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   RFC 8291 `aes128gcm` body of the challenge JSON. A refresh re-sends the keys: one without them clears
   them on the server. A pairing with keys refuses plaintext pushes; only a pairing made before keys
   existed reads plaintext. Unpair, re-pair and erase delete the keys. Vectors: `PushCryptoTests`.
-- The extension rebuilds every alert from fixed text ("Sign-in request" or "Confirm a sensitive action",
+- The extension rebuilds every alert from fixed text ("Sign-in request", "Confirm a sensitive action", or "New request" when it cannot read the purpose,
   "Open Krotri Auth to review.", from `Brand.name`), never payload text or the username. It opens the payload only to choose
   the title; the app opens it again in `handlePush`, so nothing the extension writes is trusted.
 - App Attest grading: `docs/specs/2026-10-11-ios-app-attest.md`. Sign-on handoff:
@@ -76,6 +77,24 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   entitlements, `PRODUCT_NAME`, target and scheme names, the `kyauth://` scheme, wire strings
   (`KyIdentity-Pairing-Proof`, `kyidentity-push-v2`) and storage keys are identities and keep
   their Ky names.
+- One app for Krotri and self-hosted servers (owner, 2026-12-22): a typed code goes to
+  `KrotriService.identityServer` unless "Use my own server" is on; a QR code or link names its server.
+  A `KR-` store-review code goes only to `KrotriService.reviewPairUrl`, which the form says before
+  pairing; a malformed one, or one typed with "Use my own server" on, goes nowhere, and
+  no other typed code reaches the review server; the reply must name the review origin.
+- Several pairings, at most one per server origin (`PairingStore`, key `pairings`). Each owns its
+  device key, push keys, pending request and registered token under `PairingItem.name(item, id)`; the
+  first keeps the names of the single-pairing layout (id `default`), which migrates on first read.
+  The device identifier differs per server. One left by an old unpair goes to the
+  first server paired. A pairing, failed re-pair or unpair touches only its own
+  server. A Keychain read error or a value that does not decode throws; it never reads as "no
+  pairings", so a write cannot drop one. Settings then says so, and Erase all data is the way out.
+  `Keychain.set` changes an item in place and adds only a missing one; never delete first. Launch
+  removes keys whose pairing is not in the list (`PairingStore.removeOrphans`), only after reading it.
+- A push is opened with one pairing's keys and parsed against that same pairing. One that fits two
+  pairings (only an unsealed one can) is ignored. Requests are kept
+  per pairing; another server's never replaces the card on screen unless its notification is tapped.
+  A sign-on request uses the pairing whose server is its `issuer`.
 - Release builds require HTTPS; debug builds also accept loopback HTTP.
 - HTTPS retains the challenge’s normal SSL/hostname/time/anchor evaluation, then
   checks every evaluated certificate including its anchor: actual RSA at least
@@ -95,7 +114,12 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   push keys only, KyIdentity's IDs in plaintext; sealed pushes carry none. Adding a use from another category, or for another reason,
   updates it in the same change, together with `Distribution/AppStore/app-privacy.md`.
 - Device key: Secure Enclave P-256, `.privateKeyUsage` + `.userPresence`, replaced at every pairing
-  (a failed re-pair leaves the phone unpaired). A software key exists only in the simulator.
+  (`AppModel.replacePairing`: the new keys stay beside the old until the new pairing is saved). A
+  failure never removes the old pairing. Only a 4xx in KyIdentity's own form (`error` and
+  `error_description`) means nothing changed there. Every other failure after sending (`unconfirmed`:
+  no answer, 5xx, a proxy's 4xx, an unverified reply, a reply not naming the code's account, a failed
+  save) marks the old pairing `mayHaveStopped`: the error and Settings say so until it is paired again
+  or the server accepts its signature. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
 - Every signature and every vault unlock takes exactly one Face ID / passcode check; the evaluated
   `LAContext` is passed to the Keychain or key and invalidated after use. Push MFA and sign-on never
   touch the vault key, so they work while locked.
@@ -115,7 +139,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - A vault file whose key is gone (the passcode was removed) is never given a new key: it unlocks
   with no codes, saving disabled and the reason shown, so Erase all data stays reachable.
 - The Codes tab scanner (`ScannedCode`) adds `otpauth://` accounts and hands a KyIdentity pairing
-  code to `PairingView(scanned:)`, which pairs only after a tap (pairing replaces the device key).
+  code to `PairingView(scanned:)`, which pairs only after a tap.
 - The pairing form's contents (`AppModel.pairingDraft`, memory only) survive a lock, and the form
   reopens after unlock: pairing by link or by hand means leaving KyAuth. Pairing waits up to 15 s
   for an APNs token and fails with Apple Push's reason when it refuses. One pairing at a time
@@ -143,7 +167,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   (`privacyCovered()` on each sheet's content). The lock screen prompts for Face ID on its own only
   at launch and on returning to KyAuth (`AppModel.autoUnlock`, only while active), never after Lock,
   the idle lock or the PIN screen's Cancel. Copy takes the code and its expiry from one clock reading.
-- The request card is keyed by challenge ID, so a new request never inherits typed digits.
+- The request card is keyed by pairing and challenge ID, so a new request never inherits typed digits.
 - Optional PIN after Face ID: delays 0/5/30/300 s on system uptime (a restart restarts the delay,
   never shortens it), the fifth failure erases all local data. A PIN whose verifier is gone with
   the passcode is turned off at unlock, not counted as failures; nor is a Keychain error reading
@@ -151,8 +175,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - A device key whose enclave key is gone (passcode removed) signs nothing: `DeviceKeyError.missing`
   ("Pair KyAuth again").
 - Push MFA: a push must name this device and account, carry `purpose` and an expiry at most 10
-  minutes ahead; a payload `serverUrl` is ignored. KyIdentity's push names no user, so the card
-  shows the paired account's username. Approve needs the two digits typed from the
+  minutes ahead; a payload `serverUrl` is ignored. The card shows the paired account's
+  username, or its user ID, never a name from the push, and the server's full origin with any port. Approve needs the two digits typed from the
   browser: the phone never holds the answer, so match or decoy numbers in a payload are dropped
   and no choice of numbers is ever offered. A 2xx answer without a decision is an error.
 - Demo mode ("Try Demo" on the lock screen, or "Explore the Demo" on an empty Codes tab; unpaired
@@ -172,9 +196,9 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 ## Work Guidance
 
 - Native iOS look: system `TabView` (Codes, Settings), forms and lists, text in system label
-  colors, on the six suite theme pairs of ky-ui 0.11.0 (`THEME_PAIRS`): Busnes (default), Matter,
-  Ocean, Forest, Ky, Nord. Each pair is `<Pair><Role>.colorset` (Background, Surface, Accent,
-  OnAccent, Danger, Warning, Success and their `Soft` tints) with light and dark halves; Busnes's
+  colors, on the six theme pairs of a Krotri build (ky-ui 0.22.0 `pairsForBrand('krotri')`): Heather
+  (default), Matter, Keystone, Forest, Damson, Nord. Each pair is `<Pair><Role>.colorset` (Background, Surface, Accent,
+  OnAccent, Danger, Warning, Success and their `Soft` tints) with light and dark halves; Heather's
   accent is `AccentColor`. `scripts/theme-colorsets.py --write` generates them from values copied
   from ky-ui; change ky-ui first, never a color set by hand.
 - Use `ThemedForm`/`ThemedList` instead of `Form`/`List`, `.themeBackground` behind other screens,
@@ -197,12 +221,14 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   `ThemedForm` instead (`ThemePickerView`).
 - Appearance setting (`UI/Theme.swift`, applied on the window by `UI/Appearance.swift`): the row
   "Light or dark" (System, default, follows iOS; Light; Dark), saved as `appearance`, and Theme,
-  a pair, saved as `theme-pair` (ky-ui pair IDs). A saved `light`/`dark` with no pair is the former Busnes Light/Dark
-  and stays Busnes with that half forced; a pair that is not one of the six resets to Busnes
-  following the system. Android's other themes are not ported.
+  a pair, saved as `theme-pair` (ky-ui pair IDs). A saved `light`/`dark` with no pair, or
+  a saved Busnes, becomes Heather with that appearance; any other pair that is not one of the six
+  resets to Heather following the system. Android's other themes are not ported.
 - States use `StatusLabel` (a word with its icon, in `.themeDanger`, `.themeWarning` or
   `.themeSuccess`), never color alone; a row that carries a state may use its `Soft` tint. Danger is
-  ky-ui's crimson, never the accent. Destructive buttons and system alerts keep system red.
+  ky-ui's crimson (vermilion on Damson), never the accent. Destructive buttons and system alerts keep system red.
+- App icons are the Krotri mark on Heather: `Brand/icon.svg` is the only source and
+  `swift scripts/render-icons.swift` writes the light, dark and tinted icons and `BrandIcon`.
 - No third-party dependencies. Keep security checks fail-closed and add a focused test for
   non-trivial logic.
 
@@ -218,7 +244,8 @@ the camera scanner, the sign-on round trip with KyPost, the notification service
 shared Keychain group. Installed on an iPhone, and plaintext APNs delivery through the real relay
 observed there (2026-10-13); encrypted pushes and the extension are not yet observed on hardware.
 
-CI (`.github/workflows/tests.yml`) runs the complete simulator test suite on Xcode 26.
+CI (`.github/workflows/tests.yml`) runs the complete simulator test suite on Xcode 26, signed ad hoc
+so the Keychain tests run; `REQUIRE_KEYCHAIN=1` (set by `scripts/test-ios.sh`) fails a run without one.
 Debug and Release inherit warnings-as-errors; CI is configured to build Release
 for the app and extension (test targets compile in Debug). Coverage and Release
 additions await native CI evidence. The fixture runner validates app line counts

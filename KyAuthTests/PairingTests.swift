@@ -6,12 +6,12 @@ import Testing
 @MainActor
 struct PairingFormTests {
     private func draft() -> PairingDraft {
-        PairingDraft(serverUrl: "https://id.example.com", userId: "u-1", pinCode: "123456", deviceName: "Test")
+        PairingDraft(serverUrl: "https://id.example.com", userId: "u-1", code: "123456", deviceName: "Test")
     }
 
     /// Pairing by link or by hand means leaving KyAuth, which locks it; the form must survive that.
     @Test func aLockKeepsTheFormAndShowsItAgain() {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.startDemo() // the one way to an unlocked model without Face ID
         model.pairingDraft = draft()
         model.lock()
@@ -25,7 +25,7 @@ struct PairingFormTests {
     }
 
     @Test func closingTheFormWhileUnlockedForgetsIt() {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.startDemo()
         model.pairingDraft = draft()
         model.pairingFormClosed()
@@ -34,26 +34,26 @@ struct PairingFormTests {
     }
 
     @Test func noFormWasOpenSoNothingComesBack() {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.startDemo()
         model.lock()
         #expect(!model.resumePairing)
     }
 
     @Test func aKnownPushTokenIsUsedAtOnce() async throws {
-        let model = AppModel(account: nil, pushState: PushState(latestToken: "ab"))
+        let model = AppModel(accounts: [], pushState: PushState(latestToken: "ab"))
         #expect(try await model.pushTokenForPairing(timeout: .zero) == "ab")
     }
 
     @Test func pairingStopsWaitingForApplePush() async {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         await #expect(throws: PairingError.invalid("Apple Push did not answer. Check the connection, then try again.")) {
             try await model.pushTokenForPairing(timeout: .milliseconds(300))
         }
     }
 
     @Test func anApplePushRefusalEndsTheWaitWithItsReason() async {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         let refusal = URLError(.notConnectedToInternet)
         Task {
             try? await Task.sleep(for: .milliseconds(100))
@@ -68,7 +68,7 @@ struct PairingFormTests {
 
     /// A second pairing would replace the first one's device key, and its failure would delete it.
     @Test func onePairingAtATimeAndItsErrorOutlivesTheForm() async throws {
-        let model = AppModel(account: nil, pushState: PushState())
+        let model = AppModel(accounts: [], pushState: PushState())
         model.pairingDraft = draft()
         let pairing = try QrPairing(serverUrl: "https://id.example.com", pinCode: "123456", userId: "u-1")
         let first = Task { try await model.pair(pairing, deviceName: "Test") }
@@ -87,7 +87,7 @@ struct PairingFormTests {
         let account = PairedAccount(
             serverUrl: "https://id.example.com", deviceId: "d", deviceName: "iPhone", userId: "u", canSignOn: true
         )
-        let model = AppModel(account: account, pushState: PushState(latestToken: "ab"))
+        let model = AppModel(accounts: [account], pushState: PushState(latestToken: "ab"))
         let pairing = try QrPairing(
             serverUrl: "https://id.example.com", pairingToken: "pt-1", userId: "u-1",
             expiresAtEpochSeconds: Int64(Date().timeIntervalSince1970) - 1
@@ -95,7 +95,7 @@ struct PairingFormTests {
         await #expect(throws: PairingError.invalid("Pairing credential has expired")) {
             try await model.pair(pairing, deviceName: "Test")
         }
-        #expect(model.account == account)
+        #expect(model.accounts == [account])
     }
 }
 
@@ -233,34 +233,45 @@ struct PairingClientTests {
 
     @Test func parsesRegistrationAndClassifiesAttestation() throws {
         let attested = try PairingClient.parseRegistration(
-            ["success": true, "deviceId": "d-1", "device": ["userId": "u-2", "canSignOn": true, "attestedLevel": "appattest"]],
+            ["success": true, "deviceId": "d-1", "device": ["userId": "u-1", "canSignOn": true, "attestedLevel": "appattest"]],
             pairing: pairing, deviceName: "iPhone", attested: true
         )
         #expect(attested.serverUrl == "https://id.example.com")
-        #expect(attested.userId == "u-2")
+        #expect(attested.userId == "u-1")
         #expect(attested.canSignOn)
         #expect(attested.attestedLevel == "appattest")
         #expect(attested.attestationReason == "")
 
         let silent = try PairingClient.parseRegistration(
-            ["success": true, "deviceId": "d-1", "device": [String: Any]()], pairing: pairing, deviceName: "iPhone", attested: true
+            ["success": true, "deviceId": "d-1", "device": ["userId": "u-1"]], pairing: pairing, deviceName: "iPhone", attested: true
         )
         #expect(silent.attestationReason == AttestationReason.serverUnsupported)
-        #expect(silent.userId == "u-1")
 
         let unavailable = try PairingClient.parseRegistration(
-            ["deviceId": "d", "device": ["attestedLevel": "none"]], pairing: pairing, deviceName: "i", attested: false
+            ["deviceId": "d", "device": ["userId": "u-1", "attestedLevel": "none"]], pairing: pairing, deviceName: "i", attested: false
         )
         #expect(unavailable.attestationReason == AttestationReason.appAttestUnavailable)
 
         let refused = try PairingClient.parseRegistration(
-            ["deviceId": "d", "device": ["attestedLevel": "strongbox"]], pairing: pairing, deviceName: "i", attested: true
+            ["deviceId": "d", "device": ["userId": "u-1", "attestedLevel": "strongbox"]], pairing: pairing, deviceName: "i", attested: true
         )
         #expect(refused.attestedLevel == "none")
         #expect(refused.attestationReason == AttestationReason.notAccepted)
 
         #expect(throws: PairingError.self) {
-            try PairingClient.parseRegistration(["success": true], pairing: pairing, deviceName: "i", attested: false)
+            try PairingClient.parseRegistration(["success": true, "device": ["userId": "u-1"]], pairing: pairing, deviceName: "i", attested: false)
+        }
+    }
+
+    /// The reply must name the account the pairing code is for.
+    @Test func aReplyForAnotherOrNoAccountIsRefused() {
+        let devices: [Any?] = [["userId": "u-2"], ["userId": "U-1"], ["userId": ""], ["userId": 1], [String: Any](), nil]
+        for device in devices {
+            var reply: [String: Any] = ["success": true, "deviceId": "d-1", "userId": "u-1"]
+            reply["device"] = device
+            #expect(throws: PairingError.unconfirmed(PairingClient.wrongAccount), "\(String(describing: device))") {
+                try PairingClient.parseRegistration(reply, pairing: pairing, deviceName: "i", attested: false)
+            }
         }
     }
 
@@ -328,7 +339,7 @@ struct PairingProofTests {
             (answer(reply), request + Data(" ".utf8)), // a reply to another request
         ]
         for (response, request) in cases {
-            #expect(throws: PairingError.invalid(PairingClient.unverifiedReply)) {
+            #expect(throws: PairingError.unconfirmed(PairingClient.unverifiedReply)) {
                 try PairingClient.acceptedReply(response, proof: proof, request: request)
             }
         }
@@ -338,6 +349,17 @@ struct PairingProofTests {
         let refusal = answer(nil, body: Data(#"{"error":"registration_failed","error_description":"Invalid token"}"#.utf8), status: 400)
         #expect(throws: PairingError.invalid("Invalid token")) {
             try PairingClient.acceptedReply(refusal, proof: try PairingProof(pairing), request: request)
+        }
+        // A server error does not say whether the pairing was stored.
+        let failure = answer(nil, body: Data(#"{"error":"server_error","error_description":"Try later"}"#.utf8), status: 500)
+        #expect(throws: PairingError.unconfirmed("Try later")) {
+            try PairingClient.acceptedReply(failure, proof: try PairingProof(pairing), request: request)
+        }
+        // Nor does a 4xx that is not KyIdentity's own: a proxy can send one after KyIdentity stored the key.
+        for body in ["<html><body>403 Forbidden</body></html>", "", #"{"error":"forbidden"}"#, #"{"error":"","error_description":"x"}"#] {
+            #expect(performing: {
+                try PairingClient.acceptedReply(answer(nil, body: Data(body.utf8), status: 403), proof: try PairingProof(pairing), request: request)
+            }, throws: { if case PairingError.unconfirmed = $0 { true } else { false } })
         }
     }
 
@@ -396,11 +418,12 @@ struct PushRefreshTests {
 
     @Test func tokenIsLowercaseHexAndRefreshFollowsRotation() {
         #expect(PushStore.hex(Data([0x0a, 0xff])) == "0aff")
-        var state = PushState(latestToken: "a", registeredToken: "a")
-        #expect(!state.needsRefresh(paired: true))
-        state.latestToken = "b"
-        #expect(state.needsRefresh(paired: true))
-        #expect(!state.needsRefresh(paired: false))
+        var state = PushState(latestToken: "a", registeredTokens: ["default": "a", "second": "old"])
+        #expect(!state.needsRefresh("default"))
+        #expect(state.needsRefresh("second"))
+        #expect(state.needsRefresh("never-registered"))
+        state.latestToken = nil
+        #expect(!state.needsRefresh("second"))
     }
 }
 

@@ -1,34 +1,42 @@
 import Foundation
 
-/// The six suite palettes (ky-ui `THEME_PAIRS`), each a light and a dark half. Their colors are
+/// The six palettes of a Krotri build (ky-ui `pairsForBrand('krotri')`), each a light and a dark half. Their colors are
 /// asset catalog color sets written by `scripts/theme-colorsets.py`. Raw values are ky-ui's pair
 /// IDs and are saved: never rename one.
 enum ThemePair: String, CaseIterable, Identifiable {
-    case busnes = "busnes-pair"
+    case heather = "heather-pair"
     case matter = "matter-pair"
-    case ocean = "ocean-pair"
+    case keystone = "keystone-pair"
     case forest = "forest-pair"
-    case ky = "ky-pair"
+    case damson = "damson-pair"
     case nord = "nord-pair"
 
     static let defaultsKey = "theme-pair"
+    /// Krotri's own pair replaced Busnes, the default before it.
+    private static let replaced = ["busnes-pair": ThemePair.heather]
+
+    /// A saved pair ID; nil when this build does not offer it.
+    init?(stored: String) {
+        guard let pair = ThemePair(rawValue: stored) ?? Self.replaced[stored] else { return nil }
+        self = pair
+    }
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .busnes: "Busnes"
+        case .heather: "Heather"
         case .matter: "Matter"
-        case .ocean: "Ocean"
+        case .keystone: "Keystone"
         case .forest: "Forest"
-        case .ky: "Ky"
+        case .damson: "Damson"
         case .nord: "Nord"
         }
     }
 
-    /// `<Title><Role>`, except Busnes's accent, which is `AccentColor`, the app's global accent.
+    /// `<Title><Role>`, except Heather's accent, which is `AccentColor`, the app's global accent.
     func assetName(_ role: ThemeRole) -> String {
-        self == .busnes && role == .accent ? "AccentColor" : title + role.rawValue
+        self == .heather && role == .accent ? "AccentColor" : title + role.rawValue
     }
 }
 
@@ -48,7 +56,7 @@ enum ThemeRole: String, CaseIterable {
 }
 
 /// Whether the pair follows the system or shows one half. Stored in `UserDefaults`; the raw values
-/// predate the pairs, when `light` and `dark` were Busnes Light and Busnes Dark.
+/// predate the pairs, when only the appearance was saved.
 enum Appearance: String, CaseIterable, Identifiable {
     case system, light, dark
 
@@ -72,26 +80,27 @@ enum Appearance: String, CaseIterable, Identifiable {
 
 /// The saved theme: a pair and its appearance.
 struct ThemeChoice: Equatable {
-    var pair: ThemePair = .busnes
+    var pair: ThemePair = .heather
     var appearance: Appearance = .system
 
     /// Reads a saved choice. Before the pairs, KyAuth saved only the appearance, so a saved
-    /// `light` or `dark` with no pair (Busnes Light, Busnes Dark) is Busnes with that half forced.
-    /// A saved pair that is not one of the six resets to Busnes following the system.
+    /// `light` or `dark` with no pair is Heather with that half forced. A saved Busnes becomes Heather
+    /// and keeps its appearance; any other pair that is not one of the six resets to Heather
+    /// following the system.
     init(storedPair: String?, storedAppearance: String?) {
         let appearance = Appearance(stored: storedAppearance)
         guard let storedPair else {
-            self.init(pair: .busnes, appearance: appearance)
+            self.init(pair: .heather, appearance: appearance)
             return
         }
-        guard let pair = ThemePair(rawValue: storedPair) else {
+        guard let pair = ThemePair(stored: storedPair) else {
             self.init()
             return
         }
         self.init(pair: pair, appearance: appearance)
     }
 
-    init(pair: ThemePair = .busnes, appearance: Appearance = .system) {
+    init(pair: ThemePair = .heather, appearance: Appearance = .system) {
         self.pair = pair
         self.appearance = appearance
     }

@@ -3,9 +3,9 @@ import UserNotifications
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var showPairing = false
+    @State private var pairing: PairingSheet?
     @State private var showPinSetup = false
-    @State private var confirmUnpair = false
+    @State private var unpairing: PairedAccount?
     @State private var confirmErase = false
     @State private var notificationStatus: UNAuthorizationStatus?
 
@@ -22,7 +22,7 @@ struct SettingsView: View {
                         Text("Codes and sign-in requests here are simulated and kept in memory: none are saved or sent anywhere. Exit the demo to pair with \(Brand.identityName).").sectionFooterStyle()
                     }
                 } else {
-                    kyIdentitySection
+                    pairingSections
                 }
                 if model.isPaired {
                     Section {
@@ -40,7 +40,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Sign-in requests").sectionHeaderStyle()
                     } footer: {
-                        Text("\(Brand.identityName) sends sign-in requests to this device through Apple Push.").sectionFooterStyle()
+                        Text("Your sign-in server sends sign-in requests to this device through Apple Push.").sectionFooterStyle()
                     }
                 }
                 if !model.isDemo {
@@ -103,27 +103,38 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .sheet(isPresented: $showPairing) { PairingView().privacyCovered() }
+            .sheet(item: $pairing) { PairingView(replacing: $0.replacing).privacyCovered() }
             .sheet(isPresented: $showPinSetup) { PinSetupView().privacyCovered() }
-            .confirmationDialog("Unpair from \(Brand.identityName)?", isPresented: $confirmUnpair, titleVisibility: .visible) {
-                Button("Unpair", role: .destructive) { model.unpair() }
-            } message: {
-                Text("This device will stop receiving sign-in requests and its device key is deleted. Remove the device on the \(Brand.identityName) devices page too.")
+            .confirmationDialog(
+                "Unpair from \(unpairing?.host ?? "")?",
+                isPresented: Binding(get: { unpairing != nil }, set: { if !$0 { unpairing = nil } }),
+                titleVisibility: .visible, presenting: unpairing
+            ) { account in
+                Button("Unpair", role: .destructive) { model.unpair(account) }
+            } message: { _ in
+                Text("This device will stop receiving that server's sign-in requests, and its device key is deleted. Other servers stay paired. Remove the device on the \(Brand.identityName) devices page too.")
             }
             .confirmationDialog("Erase all \(Brand.name) data?", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("Erase All Data", role: .destructive) { model.eraseAllData() }
             } message: {
-                Text("Every code, the \(Brand.identityName) pairing and the PIN are deleted from this device. This cannot be undone.")
+                Text("Every code, every pairing and the PIN are deleted from this device. This cannot be undone.")
             }
             .task { notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
         }
     }
 
+    /// One section per paired server, then the way to add another.
     @ViewBuilder
-    private var kyIdentitySection: some View {
-        Section {
-            if let account = model.account {
-                LabeledContent("Server", value: URL(string: account.serverUrl)?.host() ?? account.serverUrl)
+    private var pairingSections: some View {
+        if let error = model.pairingsError {
+            Section { StatusLabel(error, .danger) } header: { Text("Pairings").sectionHeaderStyle() }
+        }
+        ForEach(model.accounts) { account in
+            Section {
+                if account.mayHaveStopped {
+                    StatusLabel("This pairing may no longer work. If sign-in requests stop arriving, pair again.", .warning)
+                }
+                LabeledContent("Server", value: account.host)
                 LabeledContent("Account", value: account.username ?? account.userId ?? "Unknown")
                 LabeledContent("Device", value: account.deviceName)
                 LabeledContent("Verification") {
@@ -131,20 +142,23 @@ struct SettingsView: View {
                         .multilineTextAlignment(.trailing)
                 }
                 LabeledContent("Sign in to apps", value: account.canSignOn ? "On" : "Off")
-                Button { showPairing = true } label: { SettingsRowLabel("Pair again", trailing: .chevron) }
-                Button("Unpair", role: .destructive) { confirmUnpair = true }
-            } else {
-                Button { showPairing = true } label: { SettingsRowLabel("Pair with \(Brand.identityName)", trailing: .chevron) }
-            }
-        } header: {
-            Text(Brand.identityName).sectionHeaderStyle()
-        } footer: {
-            Group {
-                if model.account?.canSignOn == false {
-                    Text("To let suite apps such as \(Brand.mailName) sign in through this device, turn on sign-in for this device on the \(Brand.identityName) devices page, then sign in from the app again.")
+                Button { pairing = PairingSheet(replacing: account) } label: { SettingsRowLabel("Pair again", trailing: .chevron) }
+                Button("Unpair", role: .destructive) { unpairing = account }
+            } header: {
+                Text(account.isOn(KrotriService.identityServer) ? Brand.identityName : "Your own server").sectionHeaderStyle()
+            } footer: {
+                Group {
+                    if !account.canSignOn {
+                        Text("To let suite apps such as \(Brand.mailName) sign in through this device, turn on sign-in for this device on the \(Brand.identityName) devices page, then sign in from the app again.")
+                    }
                 }
+                .sectionFooterStyle()
             }
-            .sectionFooterStyle()
+        }
+        Section {
+            Button { pairing = PairingSheet(replacing: nil) } label: {
+                SettingsRowLabel(model.isPaired ? "Add server" : "Pair with \(Brand.identityName)", trailing: .chevron)
+            }
         }
     }
 
@@ -156,6 +170,12 @@ struct SettingsView: View {
         default: Text("Not set")
         }
     }
+}
+
+/// The pairing form, for a new server or to replace one pairing.
+private struct PairingSheet: Identifiable {
+    let replacing: PairedAccount?
+    var id: String { replacing?.id ?? "new" }
 }
 
 /// A Settings row title in ink, so the accent marks only Exit demo. A chevron means it opens a

@@ -27,7 +27,7 @@ extension ThemeChoice {
 
 extension EnvironmentValues {
     private struct ThemePairKey: EnvironmentKey {
-        static let defaultValue = ThemePair.busnes
+        static let defaultValue = ThemePair.heather
     }
 
     /// Set once, on `RootView`, from the saved choice.

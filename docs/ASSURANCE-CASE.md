@@ -96,7 +96,8 @@ passcode and holds the phone. iOS protections are the foundation this app builds
 |---|---|---|
 | Push approval fatigue and spoofed requests | The user types the two digits the browser shows; match or decoy numbers in a payload are dropped | `KyAuth/Mfa/MfaChallenge.swift` (`MfaPushParser`) |
 | Push injection or reading by APNs or the relay | Pushes sealed to per-pairing keys; a pairing with keys refuses plaintext pushes | `Shared/PushCrypto.swift` (`PushPayload.fields`) |
-| Answer redirection through a payload or QR code | A payload `serverUrl` is ignored; a QR registration URL must share the server's origin; HTTPS only in release builds | `MfaPushParser`, `KyAuth/Pairing/PairingEndpoint.swift` |
+| Answer redirection through a payload or QR code | A payload `serverUrl` is ignored; a QR registration URL must share the server's origin; a store-review code goes only to the review server, and nowhere when the user named their own; HTTPS only in release builds | `MfaPushParser`, `KyAuth/Pairing/PairingEndpoint.swift` |
+| One paired server acting for or tracking another | Device key, push keys, pending request and device identifier per pairing; a push is parsed only against the pairing whose keys opened it; another server's request does not replace the one on screen. Servers do see the same APNs token | `KyAuth/Pairing/PairingStore.swift`, `AppModel.handlePush` |
 | Undersized TLS authentication keys | Normal SecTrust evaluation plus actual-bit checks on every evaluated certificate/anchor; no weak-key override | `KyAuth/Networking/HTTPClient.swift` (`TransportPolicy`) |
 | Open redirect, response caching | URLSession refuses redirects; ephemeral session, no cookies, no URL cache | `KyAuth/Networking/HTTPClient.swift` |
 | Signed-message ambiguity | Every field of the signed answer is checked for the `\|` separator and the purpose against a fixed set | `MfaMessage.payload` |
@@ -104,7 +105,7 @@ passcode and holds the phone. iOS protections are the foundation this app builds
 | Secrets at rest | Vault AES-256-GCM with a fixed associated-data label; key released only by user presence; file excluded from backup and written with complete file protection | `KyAuth/Totp/TotpVault.swift` |
 | Secrets restored to another device or reinstall | Keychain items `ThisDeviceOnly` and non-synchronizable; a fresh install deletes leftovers | `Shared/Keychain.swift`, `KyAuth/Security/LocalWipe.swift` |
 | PIN guessing | PBKDF2-HMAC-SHA256, 310,000 iterations, random 16-byte salt, constant-time compare; delays on system uptime; the fifth failure erases all data | `KyAuth/Security/PinPolicy.swift` |
-| Token theft through the sign-on handoff | Consumer allow-list, single-use request file, nonce format, 120 s age limit, issuer must equal the paired server | `KyAuth/SignOn/SignOnHandoff.swift` |
+| Token theft through the sign-on handoff | Consumer allow-list, single-use request file, nonce format, 120 s age limit, issuer must equal a paired server, whose key signs | `KyAuth/SignOn/SignOnHandoff.swift` |
 | ID token read in transit and replayed at the relay | KyAuth puts the consumer's `cnf` thumbprint in the assertion; a malformed one is refused. Binding holds only once KyIdentity copies it into the ID token and KyPost-Server requires proof of that key: KyAuth checks format, not possession | `KyAuth/SignOn/SignOnHandoff.swift`, `KyAuth/SignOn/DeviceAssertion.swift` |
 | Malformed `otpauth://` input | Defaults only for omitted parameters; unsupported or malformed algorithm, digits or period refused | `KyAuth/Totp/TotpEntry.swift` |
 | Keyloggers, shoulder surfing | Third-party keyboards refused app-wide; a cover over the app switcher and screen capture | `KyAuth/App/KyAuthApp.swift`, `KyAuth/UI/RootView.swift` |

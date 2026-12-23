@@ -54,10 +54,12 @@ fi
 
 fixture_results=$(mktemp -d "$repo_root/.tls-fixtures/results-XXXXXXXX")
 fixture_test_status=0
-xcodebuild -project KyAuth.xcodeproj -scheme KyAuth \
+# Signed ad hoc, which needs no certificate: an unsigned app has no Keychain, and the Keychain tests
+# then skip themselves. REQUIRE_KEYCHAIN makes a missing Keychain fail instead.
+TEST_RUNNER_REQUIRE_KEYCHAIN=1 xcodebuild -project KyAuth.xcodeproj -scheme KyAuth \
   -destination "platform=iOS Simulator,id=$fixture_simulator" \
   -resultBundlePath "$fixture_results/TestResults.xcresult" \
-  -enableCodeCoverage YES CODE_SIGNING_ALLOWED=NO test || fixture_test_status=$?
+  -enableCodeCoverage YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test || fixture_test_status=$?
 
 # Xcode can retain Swift Testing stdout only in the result bundle. Keep a
 # separate public counter snapshot in both the console and the artifact.

@@ -25,6 +25,11 @@ struct PairedAccount {
     var deviceName: String
     var username: String? = nil
     var userId: String? = nil
+    var id = PairingItem.legacyId
+}
+enum PairingItem {
+    static let legacyId = "default"
+    static func name(_ item: String, _ pairingId: String) -> String { item }
 }
 enum KeychainCodable {
     static func load<T: Decodable>(_ type: T.Type, _ account: String) -> T? { nil }

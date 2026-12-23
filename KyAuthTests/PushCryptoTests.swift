@@ -85,7 +85,7 @@ struct PushPayloadTests {
         #expect(challenge.challengeId == "ch-1")
         #expect(challenge.purpose == "step_up")
         #expect(challenge.expiresAtEpochMs == 1_791_331_200_000)
-        #expect(challenge.username == nil)
+        #expect(challenge.username == paired.userId)
     }
 
     @Test func pairingWithKeysRefusesPlaintext() {
@@ -107,7 +107,8 @@ struct PushPayloadTests {
     @Test func alertTextIsFixed() {
         #expect(PushPayload.alertTitle(purpose: "step_up") == "Confirm a sensitive action")
         #expect(PushPayload.alertTitle(purpose: "login") == "Sign-in request")
-        #expect(PushPayload.alertTitle(purpose: nil) == "Sign-in request")
+        #expect(PushPayload.alertTitle(purpose: nil) == "New request")
+        #expect(PushPayload.alertTitle(purpose: "other") == "New request")
         #expect(PushPayload.alertBody == "Open \(Brand.name) to review.")
     }
 }

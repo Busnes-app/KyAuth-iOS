@@ -1,6 +1,10 @@
 KyAuth is now Krotri Auth, shown as Auth on the Home Screen. Your codes, pairing and settings are unchanged.
 
-This update supports KyIdentity's latest secure pairing and app sign-in:
+A new icon and the Krotri Heather theme. If you used the Busnes theme, your light or dark choice is kept.
+
+Pair with more than one sign-in server from Settings. Krotri Account no longer asks for a server address; turn on Use my own server for a self-hosted one. Your existing pairing moves over by itself.
+
+This update also supports KyIdentity's latest secure pairing and app sign-in:
 
 - QR pairing proves possession of the pairing token without sending it and verifies the server's reply before saving the pairing.
 - App sign-in supports identity tokens bound to the requesting app's proof key.

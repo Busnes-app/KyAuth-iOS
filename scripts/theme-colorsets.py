@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Writes and checks the six suite theme pairs as asset catalog color sets.
 
-Values are copied from ky-ui 0.11.0 (`src/themes.js` THEME_PALETTES and `src/tokens.css`); ky-ui
+Values are copied from ky-ui 0.22.0 (`src/themes.js` THEME_PALETTES and `src/tokens.css`); ky-ui
 is the source of truth, so change a value there first. Each pair is `<Pair><Role>.colorset` with
-a light and a dark appearance; Busnes keeps `AccentColor` as its accent, the app's global accent.
+a light and a dark appearance; Heather, Krotri's default, has `AccentColor` as its accent, the app's global accent.
 Soft tints are ky-ui's `color-mix(in srgb, <status> 12%, <panel>)`.
 
   python3 -I scripts/theme-colorsets.py --write          rewrite every color set
@@ -28,25 +28,25 @@ SOFT_PERCENT = 12
 
 # background = bg, surface = panel, onAccent = buttonText; status keys override the defaults.
 PAIRS = {
-    "Busnes": {
-        "light": {"background": "#f8f6f0", "surface": "#ffffff", "accent": "#bf3f18", "onAccent": "#ffffff"},
-        "dark": {"background": "#182326", "surface": "#1f2b2e", "accent": "#f5865f", "onAccent": "#182326"},
+    "Heather": {
+        "light": {"background": "#f3f4f7", "surface": "#ffffff", "accent": "#5b4482", "onAccent": "#ffffff"},
+        "dark": {"background": "#1e212b", "surface": "#282c38", "accent": "#baa6e3", "onAccent": "#1e212b"},
     },
     "Matter": {
         "light": {"background": "#f5efe5", "surface": "#fff8ee", "accent": "#805a39", "onAccent": "#ffffff"},
         "dark": {"background": "#1d1b19", "surface": "#292725", "accent": "#c29a72", "onAccent": "#24170f"},
     },
-    "Ocean": {
-        "light": {"background": "#f7f9fb", "surface": "#ffffff", "accent": "#1d5fa6", "onAccent": "#ffffff"},
-        "dark": {"background": "#0f1b24", "surface": "#152a36", "accent": "#6aa8e8", "onAccent": "#0a1b22"},
+    "Keystone": {
+        "light": {"background": "#f4f4f9", "surface": "#ffffff", "accent": "#4c42b3", "onAccent": "#ffffff"},
+        "dark": {"background": "#13141f", "surface": "#1c1e2e", "accent": "#a59eff", "onAccent": "#13141f"},
     },
     "Forest": {
         "light": {"background": "#f3f6ef", "surface": "#fcfdf9", "accent": "#4b6b37", "onAccent": "#ffffff", "success": "#00737a"},
         "dark": {"background": "#142018", "surface": "#1f2f24", "accent": "#8faa74", "onAccent": "#12200f", "success": "#6ee0d0"},
     },
-    "Ky": {
-        "light": {"background": "#eef2f6", "surface": "#ffffff", "accent": "#08758b", "onAccent": "#ffffff"},
-        "dark": {"background": "#10161e", "surface": "#1b2530", "accent": "#6fc9cc", "onAccent": "#10161e"},
+    "Damson": {
+        "light": {"background": "#f5f4f6", "surface": "#ffffff", "accent": "#882c5b", "onAccent": "#ffffff", "danger": "#bd2315"},
+        "dark": {"background": "#1d1d26", "surface": "#272733", "accent": "#e391c2", "onAccent": "#1d1d26", "danger": "#ff9173"},
     },
     "Nord": {
         "light": {"background": "#eceff4", "surface": "#ffffff", "accent": "#4a6a94", "onAccent": "#ffffff"},
@@ -73,7 +73,7 @@ def half(pair, scheme):
 
 
 def asset_name(pair, role):
-    return "AccentColor" if (pair, role) == ("Busnes", "Accent") else pair + role
+    return "AccentColor" if (pair, role) == ("Heather", "Accent") else pair + role
 
 
 def key(role):
@@ -86,7 +86,7 @@ def component(hex_):
 
 
 def colorset(light, dark):
-    # Xcode's own layout, so the existing Busnes files stay byte-identical.
+    # Xcode's own layout, so rewriting unchanged files leaves them byte-identical.
     return (
         '{\n  "colors" : [\n    {\n'
         f'      "color" : {{ "color-space" : "srgb", "components" : {component(light)} }},\n'

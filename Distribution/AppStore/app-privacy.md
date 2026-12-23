@@ -25,5 +25,7 @@ the User ID row only when no shipped build or server can produce such a pairing.
 Both are linked to the user because they are part of signing in.
 
 Not collected: codes and setup keys (encrypted on the phone, never sent), contacts, location,
-usage data, diagnostics. Pairing details, the device name and sign-in answers go only to the
-KyIdentity server the user's organization runs, not to the developer.
+usage data, diagnostics. Pairing details, the device name and sign-in answers go only to
+the KyIdentity server the phone is paired with. For Krotri Account (`id.krotri.app`) the developer
+runs that server, so confirm these answers cover it before submitting; a self-hosted server is the
+organization's own.

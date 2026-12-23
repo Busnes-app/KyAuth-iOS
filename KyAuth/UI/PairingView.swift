@@ -1,12 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// Pairs this phone with KyIdentity from its 90-second QR code, a pasted pairing link, or the server
-/// address, user ID and PIN shown beside the QR code. A code scanned in the Codes tab arrives as
-/// `scanned` and waits for a tap, since pairing replaces the device key. What the form holds lives in
+/// Pairs this phone with a KyIdentity server from its 90-second QR code, a pasted pairing link, or the
+/// user ID and code shown beside the QR code. A typed code is for Krotri's own service unless the user
+/// turns on "Use my own server"; a QR code or link names its server itself. A code scanned in the Codes tab arrives as
+/// `scanned` and waits for a tap. What the form holds lives in
 /// `AppModel.pairingDraft`, so a lock (leaving KyAuth to copy a link) brings the form back after unlock.
 struct PairingView: View {
     var scanned: QrPairing?
+    /// The pairing being replaced, from Settings.
+    var replacing: PairedAccount?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
@@ -15,7 +18,17 @@ struct PairingView: View {
     private var error: String? { draft.wrappedValue.error }
 
     private var draft: Binding<PairingDraft> {
-        Binding(get: { model.pairingDraft ?? PairingDraft(scanned: scanned) }, set: { model.pairingDraft = $0 })
+        Binding(get: { model.pairingDraft ?? newDraft }, set: { model.pairingDraft = $0 })
+    }
+
+    private var newDraft: PairingDraft {
+        let own = replacing.map { !$0.isOn(KrotriService.identityServer) } ?? false
+        return PairingDraft(scanned: scanned, usesOwnServer: own, serverUrl: own ? replacing?.serverUrl ?? "" : "")
+    }
+
+    private var title: String {
+        if replacing != nil { return "Pair Again" }
+        return model.isPaired ? "Add Server" : "Pair with \(Brand.identityName)"
     }
 
     var body: some View {
@@ -23,7 +36,7 @@ struct PairingView: View {
             ThemedForm {
                 if let scanned = draft.wrappedValue.scanned {
                     Section {
-                        Button("Pair with \(URL(string: scanned.serverUrl)?.host() ?? scanned.serverUrl)") { run(scanned) }
+                        Button("Pair with \(MfaMessage.host(scanned.serverUrl))") { run(scanned) }
                     } footer: {
                         Text("A \(Brand.identityName) pairing code was scanned. It is valid for 90 seconds.").sectionFooterStyle()
                     }
@@ -41,7 +54,7 @@ struct PairingView: View {
             }
             .disabled(working)
             .overlay { if working { ProgressView("Pairing…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
-            .navigationTitle(model.isPaired ? "Pair Again" : "Pair with \(Brand.identityName)")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -68,7 +81,7 @@ struct PairingView: View {
         }
         .interactiveDismissDisabled(working)
         .onAppear {
-            if model.pairingDraft == nil { model.pairingDraft = PairingDraft(scanned: scanned) }
+            if model.pairingDraft == nil { model.pairingDraft = newDraft }
         }
         .onDisappear { model.pairingFormClosed() }
     }
@@ -82,20 +95,36 @@ struct PairingView: View {
             Text("Open the \(Brand.identityName) devices page and add a device. The code is valid for 90 seconds.").sectionFooterStyle()
         }
         Section {
-            TextField("Server (https://…)", text: draft.serverUrl, prompt: Text("Server (https://…)").placeholderStyle())
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
             TextField("User ID", text: draft.userId, prompt: Text("User ID").placeholderStyle())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            SecureField("Pairing PIN", text: draft.pinCode, prompt: Text("Pairing PIN").placeholderStyle())
-                .keyboardType(.numberPad)
-            Button("Pair") { pairManually() }
-                .disabled(draft.wrappedValue.serverUrl.isBlank || draft.wrappedValue.userId.isBlank || draft.wrappedValue.pinCode.isBlank)
+            SecureField("Pairing PIN or code", text: draft.code, prompt: Text("Pairing PIN or code").placeholderStyle())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Toggle("Use my own server", isOn: draft.usesOwnServer.animation())
+            if draft.wrappedValue.usesOwnServer {
+                TextField("Server (https://…)", text: draft.serverUrl, prompt: Text("Server (https://…)").placeholderStyle())
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            Button("Pair") { pairManually() }.disabled(!canPairManually)
         } header: {
             Text("Or enter the details").sectionHeaderStyle()
+        } footer: {
+            if ReviewCode.hasPrefix(draft.wrappedValue.code), !draft.wrappedValue.usesOwnServer {
+                Text("This code pairs with the \(Brand.identityName) demo server, \(MfaMessage.host(KrotriService.reviewOrigin)), not with your own account.").sectionFooterStyle()
+            } else {
+                Text("Turn on Use my own server only if your organization runs its own sign-in server.").sectionFooterStyle()
+            }
         }
+    }
+
+    /// A review code stands alone; any other code needs its user ID, and a server when it is the user's own.
+    private var canPairManually: Bool {
+        let typed = draft.wrappedValue
+        if ReviewCode.hasPrefix(typed.code) { return true }
+        return !typed.code.isBlank && !typed.userId.isBlank && !(typed.usesOwnServer && typed.serverUrl.isBlank)
     }
 
     private func pasteLink() {
@@ -109,12 +138,10 @@ struct PairingView: View {
     private func pairManually() {
         let typed = draft.wrappedValue
         do {
-            let pairing = try QrPairing(
-                serverUrl: try PairingEndpoint.validateServerUrl(typed.serverUrl),
-                pinCode: typed.pinCode.trimmedNonBlank,
-                userId: typed.userId.trimmedNonBlank
+            let manual = try ManualPairing.route(
+                code: typed.code, userId: typed.userId, serverUrl: typed.usesOwnServer ? typed.serverUrl : nil
             )
-            run(pairing)
+            run { try await model.pair(manual, deviceName: $0) }
         } catch {
             draft.wrappedValue.error = error.localizedDescription
         }
@@ -130,10 +157,14 @@ struct PairingView: View {
 
     /// The model keeps the spinner and the error, so a lock mid-pairing brings the form back as it is.
     private func run(_ pairing: QrPairing) {
+        run { try await model.pair(pairing, deviceName: $0) }
+    }
+
+    private func run(_ pair: @escaping (_ deviceName: String) async throws -> Void) {
         draft.wrappedValue.error = nil
         let deviceName = draft.wrappedValue.deviceName.trimmedNonBlank ?? UIDevice.current.model
         Task {
-            guard (try? await model.pair(pairing, deviceName: deviceName)) != nil else { return }
+            guard (try? await pair(deviceName)) != nil else { return }
             model.notice = "Paired with \(Brand.identityName)"
             dismiss()
         }
@@ -183,8 +214,9 @@ struct SignOnSheet: View {
 
     private var message: String {
         let relay = request.origin.replacingOccurrences(of: "https://", with: "")
-        let user = model.account?.username ?? model.account?.userId ?? "your account"
-        let identity = URL(string: model.account?.serverUrl ?? "")?.host() ?? Brand.identityName
+        let account = model.account(request.pairingId)
+        let user = account?.username ?? account?.userId ?? "your account"
+        let identity = account?.host ?? Brand.identityName
         return "\(request.consumer.name) at \(relay) wants to sign in as \(user) at \(identity)."
     }
 }
