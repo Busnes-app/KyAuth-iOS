@@ -14,17 +14,17 @@ enum TokenResult: Equatable, CustomStringConvertible {
 
 /// Redeems a device assertion at KyIdentity's token endpoint. The ID token is returned, never stored.
 struct TokenClient {
-    var http = HTTPClient.shared
+    /// Tests answer in its place.
+    var http: (URL, Data) async throws -> HTTPResponse = {
+        try await HTTPClient.shared.send("POST", $0, body: $1, contentType: "application/x-www-form-urlencoded")
+    }
 
     func redeem(serverUrl: String, clientId: String, assertion: String) async -> TokenResult {
         guard let url = try? PairingEndpoint.tokenUrl(serverUrl) else {
             return .failure("The paired server address is not valid.")
         }
         do {
-            let response = try await http.send(
-                "POST", url, body: Data(Self.formBody(clientId: clientId, assertion: assertion).utf8),
-                contentType: "application/x-www-form-urlencoded"
-            )
+            let response = try await http(url, Data(Self.formBody(clientId: clientId, assertion: assertion).utf8))
             return Self.parse(status: response.status, json: response.json)
         } catch {
             return .failure("Could not reach \(Brand.identityName). Check the connection and try again.")

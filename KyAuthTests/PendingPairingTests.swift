@@ -76,6 +76,25 @@ struct RegistrationRetryTests {
         }
     }
 
+    /// 408 and 429 never are, whatever they say; of the others only KyIdentity's two refusals.
+    @Test func onlyItsOwnTwoErrorsRefuseARegistration() async {
+        for status in [400, 403, 408, 409, 429] {
+            for error in ["registration_failed", "invalid_request", "rate_limited", "device_authentication_failed"] {
+                let body = Data(#"{"error":"\#(error)","error_description":"x"}"#.utf8)
+                let server = Server([.success(HTTPResponse(status: status, body: body)), .success(Self.paired)])
+                let clear = ![408, 429].contains(status) && ["registration_failed", "invalid_request"].contains(error)
+                await #expect("\(status) \(error)", performing: { try await register(server) }, throws: {
+                    switch $0 {
+                    case PairingError.invalid: clear
+                    case PairingError.unconfirmed: !clear
+                    default: false
+                    }
+                })
+                #expect(server.requests.count == 1)
+            }
+        }
+    }
+
     @Test func aRefusedOrLostRetryIsUnclearAndTheLast() async {
         for second in [Result<HTTPResponse, HTTPError>.success(Self.refused), .failure(.unreachable), .success(gateway(503)), .success(HTTPResponse(status: 429, body: Data()))] {
             let server = Server([.failure(.unreachable), second, .success(Self.paired)])
@@ -105,7 +124,7 @@ struct KeyAnswerTests {
     @Test func readsTheServersAnswer() {
         func answer(_ status: Int, _ body: String = "") -> KeyAnswer { KeyAnswer(HTTPResponse(status: status, body: Data(body.utf8))) }
         #expect(answer(204) == .held)
-        #expect(answer(409, #"{"error":"replayed_request"}"#) == .held)
+        #expect(answer(409, #"{"error":"replayed_request"}"#) == .replayed)
         #expect(answer(401, #"{"error":"device_authentication_failed"}"#) == .notHeld)
         #expect(answer(400, #"{"error":"stale_request","error_description":"x"}"#) == .clockOff)
         for (status, body) in [(200, ""), (401, ""), (401, "<html>"), (409, "{}"), (400, "{}"), (404, ""), (429, ""), (500, ""), (503, "")] {
@@ -145,6 +164,15 @@ extension MultiServerKeychainTests {
         private func saveKeys(_ id: String, _ keys: PushKeys = .generate()) throws {
             try Keychain.set(Data(id.utf8), for: PairingItem.name(PairingItem.deviceKey, id))
             try PushKeyStore.save(keys, id)
+        }
+
+        /// A device key that signs without Face ID.
+        @discardableResult
+        private func saveSoftwareKey(_ id: String) throws -> P256.Signing.PrivateKey {
+            let key = P256.Signing.PrivateKey()
+            let stored = try JSONSerialization.data(withJSONObject: ["kind": "software", "data": key.rawRepresentation.base64EncodedString()])
+            try Keychain.set(stored, for: PairingItem.name(PairingItem.deviceKey, id))
+            return key
         }
 
         private func hasKeys(_ id: String) throws -> Bool {
@@ -278,12 +306,8 @@ extension MultiServerKeychainTests {
                 defer { Self.clean() }
                 let model = try pairedPhone()
                 try await unclear(pending(), model)
-                let key = P256.Signing.PrivateKey()
-                for id in ["old", "new"] {
-                    let raw = id == "old" ? key.rawRepresentation : P256.Signing.PrivateKey().rawRepresentation
-                    let stored = try JSONSerialization.data(withJSONObject: ["kind": "software", "data": raw.base64EncodedString()])
-                    try Keychain.set(stored, for: PairingItem.name(PairingItem.deviceKey, id))
-                }
+                let key = try saveSoftwareKey("old")
+                try saveSoftwareKey("new")
                 PushKeyStore.delete("old")
                 if !readable { try Keychain.set(Data("broken".utf8), for: PairingItem.name(PairingItem.pushKeys, "old")) }
 
@@ -452,14 +476,9 @@ extension MultiServerKeychainTests {
             #expect(try !hasKeys("new"))
         }
 
-        /// Pairing again put another person on that server while a sign-in was waiting.
-        @Test func aWaitingSignOnNeverGoesToAnotherPerson() async throws {
-            defer { Self.clean() }
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: root) }
-            _ = try pairedPhone()
-            let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
-            let nonce = String(repeating: "A", count: 43)
+        /// Opens a sign-on request; `letter` makes its nonce.
+        private func openSignOn(_ letter: String, _ model: AppModel, _ root: URL) throws -> String {
+            let nonce = String(repeating: letter, count: 43)
             let json: [String: Any] = [
                 "v": 1, "nonce": nonce, "consumer": "org.kysecurity.mail", "clientId": "kypost",
                 "origin": "https://relay.example.com", "issuer": server, "createdAtMs": Int64(Date().timeIntervalSince1970 * 1000),
@@ -467,6 +486,186 @@ extension MultiServerKeychainTests {
             try FileManager.default.createDirectory(at: root.appendingPathComponent("requests"), withIntermediateDirectories: true)
             try JSONSerialization.data(withJSONObject: json).write(to: root.appendingPathComponent("requests/\(nonce).json"))
             model.handleOpenURL(URL(string: "kyauth://signon?nonce=\(nonce)")!)
+            return nonce
+        }
+
+        private func signOnStatus(_ nonce: String, _ root: URL) throws -> String? {
+            HTTPResponse(status: 0, body: try Data(contentsOf: root.appendingPathComponent("responses/\(nonce).json"))).json["status"] as? String
+        }
+
+        /// The same pairing ID, for another device, person or server: what a second look has to notice.
+        private var changed: [PairedAccount] {
+            [
+                PairedAccount(serverUrl: server, deviceId: "d-2", deviceName: "iPhone", userId: "u-1", id: "old"),
+                PairedAccount(serverUrl: server, deviceId: "d-1", deviceName: "iPhone", userId: "u-2", id: "old"),
+                PairedAccount(serverUrl: "https://other.example.com", deviceId: "d-1", deviceName: "iPhone", userId: "u-1", id: "old"),
+            ]
+        }
+
+        private func change(_ model: AppModel, to one: PairedAccount) async throws {
+            let pending = PendingPairing(id: one.id, serverUrl: one.serverUrl, userId: one.userId ?? "", username: nil, deviceName: "iPhone", deviceId: one.deviceId)
+            try await model.replacePairing(pending, pushToken: "t") { one }
+        }
+
+        @Test func aSignOnIsComparedAgainBeforeSigningAndBeforeTheTokenIsHandedOver() async throws {
+            enum When { case never, duringFaceID, duringTheRequest }
+            for (when, one) in [(When.never, old)] + changed.flatMap({ [(.duringFaceID, $0), (.duringTheRequest, $0)] }) {
+                defer { Self.clean() }
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                _ = try pairedPhone()
+                try saveSoftwareKey("old")
+                let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+                let nonce = try openSignOn("A", model, root)
+                var sent = 0
+                model.evaluatePresence = { _ in
+                    if when == .duringFaceID { try await self.change(model, to: one) }
+                    return LAContext()
+                }
+                model.tokenClient.http = { _, _ in
+                    sent += 1
+                    if when == .duringTheRequest { try await self.change(model, to: one) }
+                    return HTTPResponse(status: 200, body: Data(#"{"id_token":"a.b.c"}"#.utf8))
+                }
+                await model.approveSignOn()
+                #expect(sent == (when == .duringFaceID ? 0 : 1), "\(when) \(one)")
+                #expect(try signOnStatus(nonce, root) == (when == .never ? "ok" : "error"), "\(when) \(one)")
+            }
+        }
+
+        /// The first request ended during a Face ID prompt, the check's or the signature's, and another took
+        /// its place.
+        @Test func approvingOneSignOnNeverAnswersAnother() async throws {
+            for (checks, confirmed) in [(true, true), (true, false), (false, true)] {
+                defer { Self.clean() }
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                _ = try pairedPhone()
+                let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+                if checks {
+                    try await unclear(pending(), model)
+                    try saveSoftwareKey("new")
+                }
+                try saveSoftwareKey("old")
+                let first = try openSignOn("A", model, root)
+                var second = ""
+                model.evaluatePresence = { _ in
+                    if second.isEmpty {
+                        model.cancelSignOn()
+                        second = try self.openSignOn("B", model, root)
+                    }
+                    guard confirmed else { throw UserPresenceError.cancelled }
+                    return LAContext()
+                }
+                model.refreshClient.http = { _, _ in HTTPResponse(status: 204, body: Data()) }
+                model.tokenClient.http = { _, _ in Issue.record("signed for the second"); throw HTTPError.unreachable }
+                await model.approveSignOn()
+                #expect(try signOnStatus(first, root) == "cancelled")
+                #expect(model.signOnRequest?.nonce == second)
+            }
+        }
+
+        @Test func aSignInRequestIsComparedAgainBeforeSigning() async throws {
+            for one in changed {
+                defer { Self.clean() }
+                _ = try pairedPhone()
+                try saveSoftwareKey("old")
+                let model = pushReady()
+                let keys = PushKeys.generate()
+                try PushKeyStore.save(keys, "old")
+                model.handlePush(try push(sealed: keys))
+                let challenge = try #require(model.pendingChallenge)
+                model.evaluatePresence = { _ in
+                    try await self.change(model, to: one)
+                    return LAContext()
+                }
+                await model.answer(challenge, approve: false, digits: "")
+                #expect(model.notice?.hasPrefix("The pairing changed") == true, "\(one)")
+                #expect((model.pendingChallenge == nil) == (one.deviceId != old.deviceId))
+            }
+        }
+
+        @Test func aNewerSignInRequestIsNotAnsweredInstead() async throws {
+            defer { Self.clean() }
+            _ = try pairedPhone()
+            try saveSoftwareKey("old")
+            let model = pushReady()
+            let keys = PushKeys.generate()
+            try PushKeyStore.save(keys, "old")
+            model.handlePush(try push(sealed: keys))
+            let first = try #require(model.pendingChallenge)
+            model.evaluatePresence = { _ in
+                model.handlePush(try self.push(sealed: keys, challenge: "c-2"))
+                return LAContext()
+            }
+            await model.answer(first, approve: true, digits: "42")
+            #expect(model.notice?.hasPrefix("This request is no longer open") == true)
+            #expect(model.pendingChallenge?.challengeId == "c-2")
+        }
+
+        @Test func aRequestIsAnsweredOnlyByTheDeviceItNames() throws {
+            defer { Self.clean() }
+            let model = try pairedPhone()
+            for deviceId in [nil, "d-2", "d-1"] {
+                MfaChallengeStore.save(MfaChallenge(
+                    challengeId: "c", serverUrl: server, purpose: "login", expiresAtEpochMs: .max, pairingId: "old", deviceId: deviceId
+                ))
+                model.dismissExpiredChallenge() // reads the stored ones again
+                #expect((model.pendingChallenge != nil) == (deviceId == "d-1"))
+                #expect(Keychain.exists(PairingItem.name(PairingItem.challenge, "old")) == (deviceId == "d-1"))
+            }
+            model.unpair(old)
+            #expect(model.pendingChallenge == nil)
+            #expect(!Keychain.exists(PairingItem.name(PairingItem.challenge, "old")))
+        }
+
+        /// The server took that request before, so which push address it has is not known.
+        @Test func aReplayedAnswerAsksToReconnect() async throws {
+            let saved = try Keychain.get("push")
+            defer {
+                Self.clean()
+                if let saved { try? Keychain.set(saved, for: "push") } else { Keychain.delete("push") }
+            }
+            for writable in [true, false] {
+                Self.clean()
+                let model = try pairedPhone()
+                try await unclear(pending(), model)
+                PushStore.update { $0.registeredTokens = ["old": "t", "new": "t"] }
+                if !writable { try Keychain.set(Data("broken".utf8), for: "push") }
+                await model.settlePairing(on: server, pushToken: "t", since: model.pairingSnapshot()) { $0.id == "old" ? .replayed : .notHeld }
+                #expect(model.pendingPairings.isEmpty == writable)
+                #expect(try hasKeys("old"))
+                #expect(try hasKeys("new") != writable)
+                if writable {
+                    #expect(PushStore.load().registeredTokens["old"] == nil)
+                } else {
+                    #expect(model.pairingStatus(on: server) != nil)
+                }
+            }
+        }
+
+        @Test func afterUnlockingThereIsOnlyANotice() async throws {
+            defer { Self.clean() }
+            let model = try pairedPhone()
+            model.remindOfPendingPairings()
+            #expect(model.notice == nil)
+            try await unclear(pending(), model)
+            model.evaluatePresence = { _ in Issue.record("asked"); throw UserPresenceError.cancelled }
+            model.remindOfPendingPairings()
+            #expect(model.notice?.contains("not confirmed yet") == true)
+            model.notice = nil
+            model.remindOfPendingPairings()
+            #expect(model.notice == nil)
+        }
+
+        /// Pairing again put another person on that server while a sign-in was waiting.
+        @Test func aWaitingSignOnNeverGoesToAnotherPerson() async throws {
+            defer { Self.clean() }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            _ = try pairedPhone()
+            let model = AppModel(pushState: PushState(latestToken: "t"), makeHandoff: { SignOnHandoff(root: root) })
+            let nonce = try openSignOn("A", model, root)
             let request = try #require(model.signOnRequest)
             #expect(model.signOnAccount(request) == old)
 
@@ -484,10 +683,7 @@ extension MultiServerKeychainTests {
             try #require(model.signOnAccount(request) == nil)
             await model.approveSignOn()
             #expect(model.signOnRequest == nil)
-            let written = try JSONSerialization.jsonObject(
-                with: Data(contentsOf: root.appendingPathComponent("responses/\(nonce).json"))
-            ) as? [String: Any]
-            #expect(written?["status"] as? String == "error")
+            #expect(try signOnStatus(nonce, root) == "error")
         }
 
         // MARK: Another person
@@ -562,9 +758,9 @@ extension MultiServerKeychainTests {
 
         // MARK: First pairing
 
-        private func push(user: String = "u-1", sealed keys: PushKeys?) throws -> [AnyHashable: Any] {
+        private func push(user: String = "u-1", sealed keys: PushKeys?, challenge: String = "c-1") throws -> [AnyHashable: Any] {
             let fields = [
-                "type": "mfa_challenge", "challengeId": "c-1", "deviceId": "d-1", "deviceUserId": user, "purpose": "login",
+                "type": "mfa_challenge", "challengeId": challenge, "deviceId": "d-1", "deviceUserId": user, "purpose": "login",
                 "expiresAtEpochMs": String(Int64(Date().timeIntervalSince1970 * 1000) + 60_000),
             ]
             guard let keys else { return fields }

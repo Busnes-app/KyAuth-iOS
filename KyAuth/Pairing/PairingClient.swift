@@ -79,14 +79,17 @@ struct PairingClient {
         }
     }
 
+    /// KyIdentity's own refusals of a registration. Everything else says nothing about what it stored.
+    private static let refusals: Set<String> = ["registration_failed", "invalid_request"]
+
     /// The reply's JSON, read only after a proof pairing's reply proof checks out. Only a refusal in
     /// KyIdentity's own form says that nothing was stored: a proxy can answer 4xx after KyIdentity did,
-    /// and KyIdentity stores the key before it writes its reply.
+    /// and KyIdentity stores the key before it writes its reply. 408 and 429 refuse a request, not a pairing.
     static func acceptedReply(_ response: HTTPResponse, proof: PairingProof?, request: Data) throws -> [String: Any] {
         guard response.isSuccess else {
             let message = response.errorText ?? "Pairing failed (\(response.status))"
-            let refused = (400..<500).contains(response.status)
-                && ["error", "error_description"].allSatisfy { (response.json[$0] as? String)?.isBlank == false }
+            let refused = (400..<500).contains(response.status) && ![408, 429].contains(response.status)
+                && Self.refusals.contains(response.json["error"] as? String ?? "")
             throw refused ? PairingError.invalid(message) : .unconfirmed(message)
         }
         if let proof, !proof.acceptsReply(response.headers[PairingProof.header.lowercased()], request: request, response: response.body) {

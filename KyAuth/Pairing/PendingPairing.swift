@@ -53,6 +53,8 @@ enum PendingPairingStore {
 /// What the server's answer to a push-address request signed with one key says about that key.
 enum KeyAnswer: Equatable {
     case held
+    /// Holds it, but took this push address from an earlier request or not at all.
+    case replayed
     case notHeld
     /// The phone's clock is off by more than the server allows.
     case clockOff
@@ -60,7 +62,8 @@ enum KeyAnswer: Equatable {
 
     init(_ response: HTTPResponse) {
         switch (response.status, response.json["error"] as? String) {
-        case (204, _), (409, "replayed_request"): self = .held
+        case (204, _): self = .held
+        case (409, "replayed_request"): self = .replayed
         case (401, "device_authentication_failed"): self = .notHeld
         case (400, "stale_request"): self = .clockOff
         default: self = .unknown

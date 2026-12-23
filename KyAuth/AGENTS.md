@@ -117,8 +117,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   updates it in the same change, together with `Distribution/AppStore/app-privacy.md`.
 - Device key: Secure Enclave P-256, `.privateKeyUsage` + `.userPresence`, replaced at every pairing
   (`AppModel.replacePairing`: the new keys stay beside the old until the new pairing is saved). A
-  failure never removes the old pairing. Only a 4xx in KyIdentity's own form (`error` and
-  `error_description`) means nothing changed there. Every other failure after sending (`unconfirmed`:
+  failure never removes the old pairing. Only a 4xx with KyIdentity's own `registration_failed` or
+  `invalid_request`, never a 408 or 429, means nothing changed there. Every other failure after sending (`unconfirmed`:
   no answer, 5xx, a proxy's 4xx, an unverified reply, a reply not naming the code's account, a failed
   save) leaves a `PendingPairing` with its keys beside the old pairing. Unpairing saves the shorter list before it deletes keys. A software key exists only in the simulator.
 - Lost registration answer (contract: ky-launch `docs/kyauth/2026-12-22-device-registration-retry.md`):
@@ -126,12 +126,17 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   request on `ContinuousClock`; any other status is an answer. Any 4xx to the retry is unclear, because
   the first request may have paired the phone. The `PendingPairing` is saved before anything is sent.
 - Which key the server holds is asked with the signed push-address request, newest key first
-  (`AppModel.settlePairing`): once per launch after unlocking, before a sign-in answer or sign-on, and
-  from Settings. Never delete a key on an unclear answer: only after the server accepted another key,
+  (`AppModel.settlePairing`): before a sign-in answer or sign-on, and from Settings. After unlocking
+  there is only a notice, never a prompt nobody asked for. Never delete a key on an unclear answer: only after the server accepted another key,
   after 401 `device_authentication_failed` on a pending pairing with no old one, or when the person
   removes it. A pairing without push keys is asked too; only a failed read is unclear. A first pairing learns its device ID only from a push sealed to its own keys that names
   the code's user. A check stops, changing nothing, while a
   pairing is being made or once any pairing differs from before its Face ID prompt (`PairingSnapshot`).
+- `409 replayed_request` confirms the key but not the push address: `PushStore.requireReconnect` is
+  written before the pairing is saved, and its failure leaves everything unclear.
+- A sign-in request is answered only by the pairing with exactly the device ID it names
+  (`MfaChallengeStore.load` deletes any other). Pairing and request are compared again after the Face ID
+  wait, and the pairing once more before an ID token is handed over.
 - One pairing per server, by design: a pairing that gets its 200 replaces everything the phone held for
   that server, also another person's. That person's device stays listed there until it is removed there.
   Before anything is sent for another person, `AppModel.confirmReplacing` asks; Cancel changes nothing.
