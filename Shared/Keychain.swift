@@ -21,12 +21,25 @@ enum Keychain {
 
     /// Readable after first unlock: push handling may need the pairing before the app is opened.
     static func set(_ data: Data, for account: String, accessGroup: String? = nil) throws {
-        delete(account)
         var query = baseQuery(account)
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
-        let status = SecItemAdd(query as CFDictionary, nil)
+        try upsert(query, [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ])
+    }
+
+    /// Changes an existing item in place and adds only a missing one: an item is never deleted first,
+    /// so a crash or a failed write leaves the old value. Tests pass their own Keychain calls.
+    static func upsert(
+        _ query: [String: Any], _ values: [String: Any],
+        update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
+        add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+    ) throws {
+        var status = update(query as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            status = add(query.merging(values) { $1 } as CFDictionary)
+        }
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }
 
@@ -131,8 +144,21 @@ enum KeychainCodable {
 enum PairingItem {
     static let legacyId = "default"
 
+    static let deviceKey = "device-signing-key-v1"
+    static let pushKeys = "push-keys"
+    static let challenge = "mfa-challenge"
+
     static func name(_ item: String, _ pairingId: String) -> String {
         pairingId == legacyId ? item : "\(item)/\(pairingId)"
+    }
+
+    /// The pairing items among `names` that belong to none of `pairingIds`.
+    static func orphans(in names: [String], keeping pairingIds: [String]) -> [String] {
+        let items = [deviceKey, pushKeys, challenge]
+        let kept = Set(pairingIds.flatMap { id in items.map { name($0, id) } })
+        return names.filter { name in
+            items.contains { name == $0 || name.hasPrefix($0 + "/") } && !kept.contains(name)
+        }
     }
 }
 
@@ -140,7 +166,7 @@ enum PairingItem {
 /// extension. Every other item stays in KyAuth's own group.
 enum PushKeyStore {
     static let accessGroup = "group.org.kysecurity.authenticator.push"
-    private static let item = "push-keys"
+    private static let item = PairingItem.pushKeys
 
     /// nil only for a pairing made without keys; a Keychain failure throws instead.
     static func load(_ pairingId: String) throws -> PushKeys? {

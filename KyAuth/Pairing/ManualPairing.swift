@@ -32,8 +32,8 @@ enum ReviewCode {
     }
 }
 
-/// Where a typed code goes. A review code goes only to the review server, whatever server was typed,
-/// and a malformed one goes nowhere; a normal code never goes to the review server.
+/// Where a typed code goes. A review code goes only to the review server and is refused when the user
+/// named their own; a malformed one goes nowhere; a normal code never goes to the review server.
 enum ManualPairing: Equatable {
     case review(code: String)
     case normal(QrPairing)
@@ -41,6 +41,9 @@ enum ManualPairing: Equatable {
     /// `serverUrl` nil means Krotri's own service.
     static func route(code rawCode: String, userId: String, serverUrl: String?) throws -> ManualPairing {
         if ReviewCode.hasPrefix(rawCode) {
+            guard serverUrl == nil else {
+                throw PairingError.invalid("A KR- code works only with the \(Brand.identityName) demo server. Turn off Use my own server to use it.")
+            }
             guard let code = ReviewCode.normalize(rawCode) else { throw PairingError.invalid("Invalid pairing code") }
             return .review(code: code)
         }

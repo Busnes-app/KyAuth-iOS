@@ -38,7 +38,7 @@ struct VaultView: View {
                 if let challenge = model.pendingChallenge {
                     Section {
                         MfaRequestCard(challenge: challenge)
-                            .id(challenge.challengeId)
+                            .id(challenge.id)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     }

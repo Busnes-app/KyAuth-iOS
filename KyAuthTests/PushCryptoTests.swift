@@ -85,7 +85,7 @@ struct PushPayloadTests {
         #expect(challenge.challengeId == "ch-1")
         #expect(challenge.purpose == "step_up")
         #expect(challenge.expiresAtEpochMs == 1_791_331_200_000)
-        #expect(challenge.username == nil)
+        #expect(challenge.username == paired.userId)
     }
 
     @Test func pairingWithKeysRefusesPlaintext() {

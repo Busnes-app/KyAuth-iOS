@@ -73,13 +73,34 @@ struct MfaPushParserTests {
         #expect(challenge.purposeText == "Sign in")
     }
 
-    /// KyIdentity's push names no user, so the card names the paired account; a payload name wins.
+    /// KyIdentity's push names no user, so the card names the paired account, never a name sent in one.
     @Test func namesThePairedAccount() throws {
         var named = paired
         named.username = "alice"
         #expect(try MfaPushParser.parse(push(), paired: named, now: now).username == "alice")
-        #expect(try MfaPushParser.parse(push(["username": "bob"]), paired: named, now: now).username == "bob")
-        #expect(try MfaPushParser.parse(push(), paired: paired, now: now).username == nil)
+        #expect(try MfaPushParser.parse(push(["username": "bob"]), paired: named, now: now).username == "alice")
+        // Without a username it shows the user ID, so two accounts never look the same.
+        #expect(try MfaPushParser.parse(push(["user": "bob"]), paired: paired, now: now).username == "u-1")
+    }
+
+    @Test func theCardNamesTheExactServer() {
+        func text(_ server: String, _ user: String?) -> String {
+            MfaChallenge(challengeId: "c", serverUrl: server, username: user, purpose: "login", expiresAtEpochMs: 1).accountText
+        }
+        #expect(text("https://ID.example.com:443/", "ada") == "ada at https://id.example.com")
+        #expect(text("https://id.example.com:8443", "ada") == "ada at https://id.example.com:8443")
+        #expect(text("https://id.example.com", nil) == "https://id.example.com")
+        #expect(MfaMessage.host("https://id.example.com:8443/") == "id.example.com:8443")
+        #expect(MfaMessage.host("https://id.example.com:443") == "id.example.com")
+        #expect(MfaMessage.host("http://127.0.0.1:8080") == "http://127.0.0.1:8080")
+    }
+
+    /// The card's identity, which its typed digits belong to.
+    @Test func twoServersSameChallengeIdAreTwoCards() {
+        func id(_ pairing: String) -> String {
+            MfaChallenge(challengeId: "c", serverUrl: "s", purpose: "login", expiresAtEpochMs: 1, pairingId: pairing).id
+        }
+        #expect(id("default") != id("second"))
     }
 
     @Test func refusesForeignDeviceAccountPurposeAndExpiry() {

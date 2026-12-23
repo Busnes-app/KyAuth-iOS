@@ -19,7 +19,7 @@ enum DeviceKeyError: LocalizedError {
 /// exported, and every signature needs a user-presence check (`.privateKeyUsage` + `.userPresence`).
 /// The Keychain holds only the enclave's wrapped handle, which is useless on any other device.
 enum DeviceSigningKey {
-    private static let item = "device-signing-key-v1"
+    private static let item = PairingItem.deviceKey
 
     private struct Stored: Codable {
         /// `enclave` in production; `software` only in the simulator, which has no Secure Enclave.

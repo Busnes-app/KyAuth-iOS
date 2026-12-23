@@ -23,6 +23,8 @@ final class AppModel {
     private(set) var vaultError: String?
     /// The paired servers, at most one pairing per server.
     private(set) var accounts: [PairedAccount]
+    /// Why the saved pairings could not be read. `accounts` is then empty, which does not mean unpaired.
+    private(set) var pairingsError: String?
     private(set) var pendingChallenge: MfaChallenge?
     private(set) var pushState: PushState
     private(set) var pinEnabled = PinStore.isEnabled
@@ -87,18 +89,34 @@ final class AppModel {
     private let makeHandoff: () -> SignOnHandoff?
 
     init(
-        accounts: [PairedAccount] = (try? PairingStore.accounts()) ?? [],
+        accounts: [PairedAccount]? = nil,
         pushState: PushState = PushStore.load(),
         makeHandoff: @escaping () -> SignOnHandoff? = { SignOnHandoff() }
     ) {
-        self.accounts = accounts
+        self.accounts = accounts ?? []
         self.pushState = pushState
         self.makeHandoff = makeHandoff
-        pendingChallenge = MfaChallengeStore.next(for: accounts, preferring: nil)
         idleMinutes = IdleLock.validatedMinutes(UserDefaults.standard.integer(forKey: "idle-minutes"))
         let theme = ThemeChoice(defaults: .standard)
         appearance = theme.appearance
         themePair = theme.pair
+        if accounts == nil { loadPairings() }
+        reloadPendingChallenge()
+    }
+
+    /// Reads the saved pairings, keeping why when that fails. Tried again when KyAuth becomes active: a
+    /// push can start it before the phone's first unlock, when the Keychain is still closed.
+    private func loadPairings() {
+        do {
+            accounts = try PairingStore.accounts()
+            pairingsError = nil
+        } catch {
+            pairingsError = error.localizedDescription
+        }
+    }
+
+    func retryLoadingPairings() {
+        if pairingsError != nil, !isPairing { loadPairings() }
     }
 
     // MARK: - Lock
@@ -498,15 +516,16 @@ final class AppModel {
     /// against that same pairing, save, show. Another server's request never takes over the card on
     /// screen, unless the user tapped its notification (`opened`).
     func handlePush(_ userInfo: [AnyHashable: Any], opened: Bool = false) {
-        for account in accounts {
+        let matches = accounts.compactMap { account -> MfaChallenge? in
             guard let fields = try? PushPayload.fields(userInfo, keys: PushKeyStore.load(account.id)),
-                  fields["type"] as? String == "mfa_challenge",
-                  let challenge = try? MfaPushParser.parse(fields, paired: account)
-            else { continue }
-            MfaChallengeStore.save(challenge)
-            reloadPendingChallenge(preferring: opened ? account.id : nil)
-            return
+                  fields["type"] as? String == "mfa_challenge"
+            else { return nil }
+            return try? MfaPushParser.parse(fields, paired: account)
         }
+        // Only an unsealed push can fit two pairings; which server sent it is then unknown.
+        guard let challenge = matches.first, matches.count == 1 else { return }
+        MfaChallengeStore.save(challenge)
+        reloadPendingChallenge(preferring: opened ? challenge.pairingId : nil)
     }
 
     private func reloadPendingChallenge(preferring pairingId: String? = nil) {
@@ -767,6 +786,7 @@ final class AppModel {
         pairingDraft = nil
         resumePairing = false
         accounts = []
+        pairingsError = nil
         pendingChallenge = nil
         pushState = PushState()
         pinEnabled = false

@@ -19,7 +19,7 @@ struct PairedAccount: Codable, Equatable, Identifiable {
         return mine == (try? MfaMessage.origin(serverUrl))
     }
 
-    var host: String { URL(string: serverUrl)?.host() ?? serverUrl }
+    var host: String { MfaMessage.host(serverUrl) }
 }
 
 extension PairedAccount {
@@ -40,8 +40,17 @@ extension PairedAccount {
     }
 }
 
-/// The pairings, at most one per server origin, and this phone's identifier at each server. A
-/// Keychain read error throws rather than reading as "no pairings", so a write never drops one.
+enum PairingStoreError: LocalizedError {
+    case unreadable
+
+    var errorDescription: String? {
+        "\(Brand.name) could not read the pairings saved on this device, so it changed nothing. To start again, use Erase all data in Settings, then pair again."
+    }
+}
+
+/// The pairings, at most one per server origin, and this phone's identifier at each server. A Keychain
+/// read error or a value that does not decode throws rather than reading as "no pairings", so a write
+/// never drops one. Only `LocalWipe` clears a value that cannot be read.
 enum PairingStore {
     private static let pairingsKey = "pairings"
     private static let identifiersKey = "installation-ids"
@@ -51,11 +60,10 @@ enum PairingStore {
 
     static func accounts() throws -> [PairedAccount] {
         if let data = try Keychain.get(pairingsKey) {
-            return (try? JSONDecoder().decode([PairedAccount].self, from: data)) ?? []
+            return try decode([PairedAccount].self, data)
         }
-        guard let data = try Keychain.get(legacyPairingKey),
-              let legacy = try? JSONDecoder().decode(PairedAccount.self, from: data)
-        else { return [] }
+        guard let data = try Keychain.get(legacyPairingKey) else { return [] }
+        let legacy = try decode(PairedAccount.self, data)
         // The list is written last: an interrupted migration runs again from the untouched original.
         if let identifier = try Keychain.get(legacyIdentifierKey).flatMap({ String(data: $0, encoding: .utf8) }) {
             var identifiers = try identifiers()
@@ -95,7 +103,19 @@ enum PairingStore {
     }
 
     private static func identifiers() throws -> [String: String] {
-        try Keychain.get(identifiersKey).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        try Keychain.get(identifiersKey).map { try decode([String: String].self, $0) } ?? [:]
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        do { return try JSONDecoder().decode(type, from: data) } catch { throw PairingStoreError.unreadable }
+    }
+
+    /// Deletes keys and requests whose pairing is not in the list, left when KyAuth was ended while
+    /// pairing or unpairing. A list that cannot be read deletes nothing. Launch only: a pairing in
+    /// progress has keys before it is in the list.
+    static func removeOrphans() {
+        guard let ids = try? accounts().map(\.id) else { return }
+        PairingItem.orphans(in: Keychain.accounts(), keeping: ids).forEach(Keychain.delete)
     }
 
     static func save(_ account: PairedAccount) throws {

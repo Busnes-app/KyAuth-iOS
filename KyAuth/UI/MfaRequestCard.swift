@@ -23,11 +23,9 @@ struct MfaRequestCard: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if let host = URL(string: challenge.serverUrl)?.host() {
-                    Text(challenge.username.map { "\($0) at \(host)" } ?? host)
-                        .font(AppFont.ui(.subheadline))
-                        .foregroundStyle(.secondary)
-                }
+                Text(challenge.accountText)
+                    .font(AppFont.ui(.subheadline))
+                    .foregroundStyle(.secondary)
                 if let digits = model.demoBrowserDigits, !expired {
                     Text("Demo: the sign-in screen shows \(digits).")
                         .font(AppFont.ui(.subheadline, weight: .medium))

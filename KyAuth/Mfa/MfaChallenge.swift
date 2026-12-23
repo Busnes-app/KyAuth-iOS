@@ -9,7 +9,14 @@ struct MfaChallenge: Codable, Equatable, Identifiable {
     /// The pairing it came to, whose server and key answer it.
     var pairingId: String = PairingItem.legacyId
 
-    var id: String { challengeId }
+    /// Two servers may use the same challenge ID.
+    var id: String { "\(pairingId)/\(challengeId)" }
+
+    /// Who the request is for and the exact server asking, port included when it is not the default.
+    var accountText: String {
+        let origin = (try? MfaMessage.origin(serverUrl)) ?? serverUrl
+        return username.map { "\($0) at \(origin)" } ?? origin
+    }
 
     var purposeText: String { purpose == "step_up" ? "Confirm a sensitive action" : "Sign in" }
 
@@ -53,6 +60,12 @@ enum MfaMessage {
         let defaultPort = (scheme == "https" && url.port == 443) || (scheme == "http" && url.port == 80)
         if let port = url.port, !defaultPort { return "\(scheme)://\(host):\(port)" }
         return "\(scheme)://\(host)"
+    }
+
+    /// The origin as people read it: `https://` is implied, a non-default port is not.
+    static func host(_ serverUrl: String) -> String {
+        guard let origin = try? origin(serverUrl) else { return serverUrl }
+        return origin.hasPrefix("https://") ? String(origin.dropFirst("https://".count)) : origin
     }
 
     /// The exact bytes the device key signs to answer a challenge. Deny signs empty digits.
@@ -111,8 +124,8 @@ enum MfaPushParser {
         return MfaChallenge(
             challengeId: challengeId,
             serverUrl: paired.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines),
-            // KyIdentity's push names no user; the paired account is the one it is for.
-            username: value("username", "user") ?? paired.username?.trimmedNonBlank,
+            // Only the pairing names the account: a name in the push is never shown.
+            username: paired.username?.trimmedNonBlank ?? userId,
             purpose: purpose,
             expiresAtEpochMs: expiresAt,
             pairingId: paired.id
@@ -123,7 +136,7 @@ enum MfaPushParser {
 /// The pending sign-in request of each pairing, so one server's never replaces another's. Clearing by
 /// ID keeps a newer request alive past a late answer.
 enum MfaChallengeStore {
-    private static let item = "mfa-challenge"
+    private static let item = PairingItem.challenge
 
     static func save(_ challenge: MfaChallenge) {
         try? KeychainCodable.save(challenge, PairingItem.name(item, challenge.pairingId))

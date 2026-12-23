@@ -52,11 +52,47 @@ struct PairingListTests {
     }
 }
 
-/// An unsigned simulator build may have no Keychain; a signed one runs these.
+@MainActor
+struct KeychainWriteTests {
+    private func write(update: OSStatus, add: OSStatus) -> (error: OSStatus?, calls: [String]) {
+        var calls: [String] = []
+        do {
+            try Keychain.upsert(["q": 1], ["v": 2], update: { _, _ in calls.append("update"); return update },
+                                add: { _ in calls.append("add"); return add })
+            return (nil, calls)
+        } catch KeychainError.status(let status) {
+            return (status, calls)
+        } catch {
+            return (errSecInternalError, calls)
+        }
+    }
+
+    /// Nothing is ever deleted: an existing item is changed in place, and only a missing one is added.
+    @Test func changesInPlaceAndReportsEveryFailure() {
+        #expect(write(update: errSecSuccess, add: errSecSuccess) == (nil, ["update"]))
+        #expect(write(update: errSecItemNotFound, add: errSecSuccess) == (nil, ["update", "add"]))
+        #expect(write(update: errSecItemNotFound, add: errSecDiskFull) == (errSecDiskFull, ["update", "add"]))
+        #expect(write(update: errSecInteractionNotAllowed, add: errSecSuccess) == (errSecInteractionNotAllowed, ["update"]))
+    }
+
+    @Test func onlyKeysOfUnknownPairingsAreOrphans() {
+        let names = ["pairings", "installation-ids", "push", "pin-verifier", "push-keys", "push-keys/a", "push-keys/b",
+                     "device-signing-key-v1/b", "mfa-challenge/b", "device-signing-key-v1/a"]
+        #expect(PairingItem.orphans(in: names, keeping: ["default", "a"])
+            == ["push-keys/b", "device-signing-key-v1/b", "mfa-challenge/b"])
+        #expect(PairingItem.orphans(in: names, keeping: ["a", "b"]) == ["push-keys"])
+    }
+}
+
+/// An unsigned simulator build has no Keychain; an ad hoc signed one, as `scripts/test-ios.sh` builds, runs these.
 private let keychainWorks: Bool = {
     defer { Keychain.delete("probe") }
     return (try? Keychain.set(Data([1]), for: "probe")) != nil
 }()
+
+/// Without this, a build with no Keychain would skip every test below and still pass.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_KEYCHAIN"] == "1"))
+func theKeychainTestsReallyRun() { #expect(keychainWorks) }
 
 @MainActor
 @Suite(.serialized, .enabled(if: keychainWorks))
@@ -102,6 +138,56 @@ struct MultiServerKeychainTests {
         try Keychain.set(Data("install-1".utf8), for: "installation-id")
         #expect(try PairingStore.deviceIdentifier(for: "https://id.krotri.app") != "install-1")
         #expect(try PairingStore.deviceIdentifier(for: "https://id.example.com") == "install-1")
+    }
+
+    @Test func aSecondWriteReplacesTheFirst() throws {
+        defer { Self.clean() }
+        try Keychain.set(Data([1]), for: "pairings")
+        try Keychain.set(Data([2]), for: "pairings")
+        #expect(try Keychain.get("pairings") == Data([2]))
+        #expect(Keychain.accounts().filter { $0 == "pairings" }.count == 1)
+    }
+
+    /// A list, identifiers or old pairing that cannot be read is never taken for "none" and replaced.
+    @Test(arguments: ["pairings", "installation-ids", "pairing"])
+    func unreadableDataIsKeptUntilErased(item: String) throws {
+        defer { Self.clean() }
+        let broken = Data("not json".utf8)
+        try Keychain.set(broken, for: item)
+        try Keychain.set(Data([1]), for: PairingItem.name(PairingItem.deviceKey, "second"))
+        #expect(throws: PairingStoreError.unreadable) { try PairingStore.deviceIdentifier(for: "https://id.example.com") }
+        if item != "installation-ids" {
+            #expect(throws: PairingStoreError.unreadable) { try PairingStore.save(account("https://id.example.com")) }
+            #expect(throws: PairingStoreError.unreadable) { try PairingStore.remove("second") }
+            let model = AppModel(pushState: PushState())
+            #expect(model.accounts.isEmpty && model.pairingsError != nil)
+            PairingStore.removeOrphans()
+            #expect(DeviceSigningKey.exists("second"))
+        }
+        #expect(try Keychain.get(item) == broken)
+    }
+
+    @Test func launchRemovesOnlyKeysWithoutAPairing() throws {
+        defer { Self.clean() }
+        try PairingStore.save(account("https://id.krotri.app"))
+        for id in [PairingItem.legacyId, "second"] {
+            try Keychain.set(Data([1]), for: PairingItem.name(PairingItem.deviceKey, id))
+        }
+        PairingStore.removeOrphans()
+        #expect(DeviceSigningKey.exists(PairingItem.legacyId))
+        #expect(!DeviceSigningKey.exists("second"))
+    }
+
+    /// A pairing made before push keys existed reads plaintext, so a copied server could fit both.
+    @Test func aPlaintextPushThatFitsTwoPairingsIsIgnored() throws {
+        defer { Self.clean() }
+        let first = account("https://id.krotri.app"), second = account("https://id.example.com", id: "second")
+        let both = AppModel(accounts: [first, second], pushState: PushState())
+        both.handlePush(push("a", device: "d", user: "u"), opened: true)
+        #expect(both.pendingChallenge == nil)
+        let one = AppModel(accounts: [second], pushState: PushState())
+        one.handlePush(push("a", device: "d", user: "u"))
+        #expect(one.pendingChallenge?.pairingId == "second")
     }
 
     @Test func unpairingDeletesOnlyItsOwnKey() throws {
@@ -152,7 +238,7 @@ struct MultiServerKeychainTests {
         defer { Self.clean() }
         let first = account("https://id.krotri.app", device: "d1", user: "u1")
         let second = account("https://id.example.com", id: "second", device: "d2", user: "u2")
-        guard (try? PushKeyStore.save(.generate(), second.id)) != nil else { return } // no access group
+        try PushKeyStore.save(.generate(), second.id)
         #expect(PushKeyStore.all().count == 1)
         let model = AppModel(accounts: [first, second], pushState: PushState())
         model.handlePush(push("b", device: "d2", user: "u2"))
@@ -205,7 +291,11 @@ struct ManualPairingTests {
     }
 
     @Test func aReviewCodeNeverReachesAnotherServer() throws {
-        #expect(try ManualPairing.route(code: "kr-23456 789ab cdefg hjkmn", userId: "", serverUrl: "https://evil.example") == .review(code: code))
+        #expect(try ManualPairing.route(code: "kr-23456 789ab cdefg hjkmn", userId: "", serverUrl: nil) == .review(code: code))
+        // With the user's own server named, it goes nowhere rather than to the demo server.
+        for server in ["https://id.example.com", ""] {
+            #expect(throws: PairingError.self) { try ManualPairing.route(code: code, userId: "u", serverUrl: server) }
+        }
         #expect(throws: PairingError.invalid("Invalid pairing code")) {
             try ManualPairing.route(code: "KR-SHORT", userId: "u-1", serverUrl: nil)
         }

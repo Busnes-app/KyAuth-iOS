@@ -126,6 +126,9 @@ struct SettingsView: View {
     /// One section per paired server, then the way to add another.
     @ViewBuilder
     private var pairingSections: some View {
+        if let error = model.pairingsError {
+            Section { StatusLabel(error, .danger) } header: { Text("Pairings").sectionHeaderStyle() }
+        }
         ForEach(model.accounts) { account in
             Section {
                 LabeledContent("Server", value: account.host)

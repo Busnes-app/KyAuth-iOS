@@ -11,7 +11,7 @@ struct LockView: View {
                 VStack(spacing: 28) {
                     if let challenge = model.pendingChallenge {
                         MfaRequestCard(challenge: challenge)
-                            .id(challenge.challengeId)
+                            .id(challenge.id)
                             .padding(.top, 24)
                     } else {
                         Spacer(minLength: 80)

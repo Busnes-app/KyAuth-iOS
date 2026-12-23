@@ -79,15 +79,20 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   their Ky names.
 - One app for Krotri and self-hosted servers (owner, 2026-12-22): a typed code goes to
   `KrotriService.identityServer` unless "Use my own server" is on; a QR code or link names its server.
-  A `KR-` store-review code goes only to `KrotriService.reviewPairUrl`, a malformed one nowhere, and
+  A `KR-` store-review code goes only to `KrotriService.reviewPairUrl`, which the form says before
+  pairing; a malformed one, or one typed with "Use my own server" on, goes nowhere, and
   no other typed code reaches the review server; the reply must name the review origin.
 - Several pairings, at most one per server origin (`PairingStore`, key `pairings`). Each owns its
   device key, push keys, pending request and registered token under `PairingItem.name(item, id)`; the
   first keeps the names of the single-pairing layout (id `default`), which migrates on first read.
   The device identifier differs per server. One left by an old unpair goes to the
   first server paired. A pairing, failed re-pair or unpair touches only its own
-  server. A Keychain read error throws; it never reads as "no pairings", so a write cannot drop one.
-- A push is opened with one pairing's keys and parsed against that same pairing. Requests are kept
+  server. A Keychain read error or a value that does not decode throws; it never reads as "no
+  pairings", so a write cannot drop one. Settings then says so, and Erase all data is the way out.
+  `Keychain.set` changes an item in place and adds only a missing one; never delete first. Launch
+  removes keys whose pairing is not in the list (`PairingStore.removeOrphans`), only after reading it.
+- A push is opened with one pairing's keys and parsed against that same pairing. One that fits two
+  pairings (only an unsealed one can) is ignored. Requests are kept
   per pairing; another server's never replaces the card on screen unless its notification is tapped.
   A sign-on request uses the pairing whose server is its `issuer`.
 - Release builds require HTTPS; debug builds also accept loopback HTTP.
@@ -157,7 +162,7 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
   (`privacyCovered()` on each sheet's content). The lock screen prompts for Face ID on its own only
   at launch and on returning to KyAuth (`AppModel.autoUnlock`, only while active), never after Lock,
   the idle lock or the PIN screen's Cancel. Copy takes the code and its expiry from one clock reading.
-- The request card is keyed by challenge ID, so a new request never inherits typed digits.
+- The request card is keyed by pairing and challenge ID, so a new request never inherits typed digits.
 - Optional PIN after Face ID: delays 0/5/30/300 s on system uptime (a restart restarts the delay,
   never shortens it), the fifth failure erases all local data. A PIN whose verifier is gone with
   the passcode is turned off at unlock, not counted as failures; nor is a Keychain error reading
@@ -165,8 +170,8 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - A device key whose enclave key is gone (passcode removed) signs nothing: `DeviceKeyError.missing`
   ("Pair KyAuth again").
 - Push MFA: a push must name this device and account, carry `purpose` and an expiry at most 10
-  minutes ahead; a payload `serverUrl` is ignored. KyIdentity's push names no user, so the card
-  shows the paired account's username. Approve needs the two digits typed from the
+  minutes ahead; a payload `serverUrl` is ignored. The card shows the paired account's
+  username, or its user ID, never a name from the push, and the server's full origin with any port. Approve needs the two digits typed from the
   browser: the phone never holds the answer, so match or decoy numbers in a payload are dropped
   and no choice of numbers is ever offered. A 2xx answer without a decision is an error.
 - Demo mode ("Try Demo" on the lock screen, or "Explore the Demo" on an empty Codes tab; unpaired
@@ -234,7 +239,8 @@ the camera scanner, the sign-on round trip with KyPost, the notification service
 shared Keychain group. Installed on an iPhone, and plaintext APNs delivery through the real relay
 observed there (2026-10-13); encrypted pushes and the extension are not yet observed on hardware.
 
-CI (`.github/workflows/tests.yml`) runs the complete simulator test suite on Xcode 26.
+CI (`.github/workflows/tests.yml`) runs the complete simulator test suite on Xcode 26, signed ad hoc
+so the Keychain tests run; `REQUIRE_KEYCHAIN=1` (set by `scripts/test-ios.sh`) fails a run without one.
 Debug and Release inherit warnings-as-errors; CI is configured to build Release
 for the app and extension (test targets compile in Debug). Coverage and Release
 additions await native CI evidence. The fixture runner validates app line counts

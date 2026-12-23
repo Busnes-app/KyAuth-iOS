@@ -36,7 +36,7 @@ struct PairingView: View {
             ThemedForm {
                 if let scanned = draft.wrappedValue.scanned {
                     Section {
-                        Button("Pair with \(URL(string: scanned.serverUrl)?.host() ?? scanned.serverUrl)") { run(scanned) }
+                        Button("Pair with \(MfaMessage.host(scanned.serverUrl))") { run(scanned) }
                     } footer: {
                         Text("A \(Brand.identityName) pairing code was scanned. It is valid for 90 seconds.").sectionFooterStyle()
                     }
@@ -112,7 +112,11 @@ struct PairingView: View {
         } header: {
             Text("Or enter the details").sectionHeaderStyle()
         } footer: {
-            Text("Turn on Use my own server only if your organization runs its own sign-in server.").sectionFooterStyle()
+            if ReviewCode.hasPrefix(draft.wrappedValue.code), !draft.wrappedValue.usesOwnServer {
+                Text("This code pairs with the \(Brand.identityName) demo server, \(MfaMessage.host(KrotriService.reviewOrigin)), not with your own account.").sectionFooterStyle()
+            } else {
+                Text("Turn on Use my own server only if your organization runs its own sign-in server.").sectionFooterStyle()
+            }
         }
     }
 

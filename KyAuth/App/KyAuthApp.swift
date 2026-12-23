@@ -20,6 +20,7 @@ struct KyAuthApp: App {
                 delegate.model.lock(leavingApp: true)
             case .active:
                 delegate.model.checkIdle()
+                delegate.model.retryLoadingPairings()
                 delegate.model.retryUnsentResponses()
                 Task { await delegate.model.refreshPendingChallenge() }
                 // Back from another app with the lock screen already up: its own task does not rerun.
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         AppFont.applyToUIKit()
+        PairingStore.removeOrphans()
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "MFA_CHALLENGE", actions: [], intentIdentifiers: [], options: []),
