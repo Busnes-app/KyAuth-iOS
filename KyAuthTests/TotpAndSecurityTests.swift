@@ -176,3 +176,118 @@ struct AppearanceTests {
         #expect(Appearance(stored: "dark") == .dark)
     }
 }
+
+/// iOS can start KyAuth after a restart, before the phone's first unlock, while its files are closed.
+@MainActor
+struct EarlyStartTests {
+    /// One installation's files, with a marker for what was done to its Keychain items.
+    private final class Phone {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "early-start-\(UUID().uuidString)"
+        var keychainCleared = false
+        var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
+        var preferences: URL { directory.appendingPathComponent("p.plist") }
+        var vault: TotpVault { TotpVault(file: directory.appendingPathComponent("vault.bin"), keyAccount: suite) }
+
+        init() throws { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+
+        func savePreferences(_ values: [String: Any]) throws {
+            try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0).write(to: preferences)
+        }
+
+        func start(open: Bool) {
+            LocalWipe.clearLeftoversFromPreviousInstall(
+                protectedDataAvailable: open, defaults: defaults, preferences: preferences, vault: vault
+            ) { keychainCleared = true }
+        }
+
+        func remove() {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    @Test func aNewInstallationClearsLeftoversOnce() throws {
+        for preferences in [nil, ["AppleLanguages": ["en"]]] as [[String: Any]?] {
+            let phone = try Phone()
+            defer { phone.remove() }
+            if let preferences { try phone.savePreferences(preferences) }
+            phone.start(open: true)
+            #expect(phone.keychainCleared)
+            phone.keychainCleared = false
+            phone.start(open: true)
+            #expect(!phone.keychainCleared)
+        }
+    }
+
+    @Test func anUpdateClearsNothing() throws {
+        let phone = try Phone()
+        defer { phone.remove() }
+        phone.defaults.set(true, forKey: "installed") // what 0.6.0 and 0.6.1 left
+        phone.start(open: true)
+        phone.start(open: false)
+        #expect(!phone.keychainCleared)
+    }
+
+    /// `UserDefaults` says "not set" for a file it can't read; every case here has no marker in it.
+    @Test func whatCannotBeReadIsKept() throws {
+        let closed = try Phone()
+        defer { closed.remove() }
+        closed.start(open: false)
+        #expect(!closed.keychainCleared)
+
+        let staleAnswer = try Phone()
+        defer { staleAnswer.remove() }
+        try staleAnswer.savePreferences(["installed": true])
+        staleAnswer.start(open: true)
+        #expect(!staleAnswer.keychainCleared)
+
+        let unreadable = try Phone()
+        defer { unreadable.remove() }
+        try unreadable.savePreferences(["AppleLanguages": ["en"]])
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.preferences.path)
+        unreadable.start(open: true)
+        #expect(!unreadable.keychainCleared)
+
+        let damaged = try Phone()
+        defer { damaged.remove() }
+        try Data("not a property list".utf8).write(to: damaged.preferences)
+        damaged.start(open: true)
+        #expect(!damaged.keychainCleared)
+    }
+
+    /// An uninstall removes the file, so one that is there belongs to this installation.
+    @Test func aVaultFileMeansTheInstallationIsInUse() throws {
+        let phone = try Phone()
+        defer { phone.remove() }
+        let key = SymmetricKey(size: .bits256)
+        let entries = [try TotpEntry(title: "A", secretBase32: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")]
+        try phone.vault.save(entries, key: key)
+        phone.start(open: true)
+        #expect(!phone.keychainCleared)
+        #expect(try phone.vault.load(key: key) == entries)
+    }
+
+    @Test func theAppReadsEverythingOnceTheStorageOpens() async throws {
+        let saved = PairedAccount(serverUrl: "https://early.example", deviceId: "d-early", deviceName: "Phone", userId: "u")
+        let before = PairingStore.account()
+        defer {
+            PairingStore.clear()
+            if let before { try? PairingStore.save(before) }
+        }
+        let model = AppModel(account: nil, pushState: PushState(), isReady: false) // as read from closed storage
+        let stored = PushStore.load()
+        try PairingStore.save(saved)
+
+        await model.unlock()
+        model.didReceiveDeviceToken(Data([0xea, 0x51]))
+        #expect(model.lockState == .locked)
+        #expect(PushStore.load() == stored) // nothing is written over what could not be read
+
+        model.loadStored()
+        #expect(model.isReady && model.account == saved && model.pushState == stored)
+        try PairingStore.save(PairedAccount(serverUrl: "https://other.example", deviceId: "d", deviceName: "Phone"))
+        model.loadStored() // once only
+        #expect(model.account == saved)
+    }
+}

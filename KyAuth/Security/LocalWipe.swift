@@ -17,11 +17,51 @@ enum LocalWipe {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
+    enum Installation {
+        case new
+        case inUse
+        /// Nothing says which: iOS can start KyAuth before the phone's first unlock, when its files are closed.
+        case unknown
+    }
+
     /// Keychain items survive an uninstall; a fresh install must not inherit a pairing or vault key.
-    static func clearLeftoversFromPreviousInstall() {
-        guard !UserDefaults.standard.bool(forKey: installedKey) else { return }
-        TotpVault.standard.delete()
-        Keychain.deleteAll()
-        UserDefaults.standard.set(true, forKey: installedKey)
+    /// Only an installation known to be new is cleared. Called once, before anything is read or saved.
+    static func clearLeftoversFromPreviousInstall(
+        protectedDataAvailable: Bool,
+        defaults: UserDefaults = .standard,
+        preferences: URL = preferencesFile,
+        vault: TotpVault = .standard,
+        clearKeychain: () -> Void = Keychain.deleteAll
+    ) {
+        if installation(
+            protectedDataAvailable: protectedDataAvailable, marked: defaults.bool(forKey: installedKey),
+            vaultExists: vault.exists, preferences: preferences
+        ) == .new {
+            clearKeychain()
+        }
+        // Also after `unknown`: what is saved from now on belongs to this installation.
+        if !defaults.bool(forKey: installedKey) { defaults.set(true, forKey: installedKey) }
+    }
+
+    /// `UserDefaults` answers "not set" for a file it cannot read, so an absent marker proves nothing by
+    /// itself. A new installation also has no vault file, which an uninstall removes, and its preferences
+    /// file is absent, or readable and without the marker. Leftover Keychain items look the same in both.
+    static func installation(protectedDataAvailable: Bool, marked: Bool, vaultExists: Bool, preferences: URL) -> Installation {
+        if marked || vaultExists { return .inUse }
+        guard protectedDataAvailable else { return .unknown }
+        let data: Data
+        do {
+            data = try Data(contentsOf: preferences)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .new
+        } catch {
+            return .unknown
+        }
+        guard let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return .unknown }
+        return saved[installedKey] as? Bool == true ? .inUse : .new
+    }
+
+    static var preferencesFile: URL {
+        URL.libraryDirectory.appendingPathComponent("Preferences/\(Bundle.main.bundleIdentifier ?? "").plist")
     }
 }

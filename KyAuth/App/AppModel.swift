@@ -18,6 +18,8 @@ final class AppModel {
         case unlocked
     }
 
+    /// False from a start before the phone was unlocked until `loadStored`: what was read then may be missing.
+    private(set) var isReady: Bool
     private(set) var lockState: LockState = .locked
     private(set) var entries: [TotpEntry] = []
     private(set) var vaultError: String?
@@ -87,8 +89,10 @@ final class AppModel {
     init(
         account: PairedAccount? = PairingStore.account(),
         pushState: PushState = PushStore.load(),
-        makeHandoff: @escaping () -> SignOnHandoff? = { SignOnHandoff() }
+        makeHandoff: @escaping () -> SignOnHandoff? = { SignOnHandoff() },
+        isReady: Bool = true
     ) {
+        self.isReady = isReady
         self.account = account
         self.pushState = pushState
         self.makeHandoff = makeHandoff
@@ -98,11 +102,27 @@ final class AppModel {
         themePair = theme.pair
     }
 
+    /// Reads everything saved again, once the phone's storage is open. Nothing was saved before.
+    func loadStored() {
+        guard !isReady else { return }
+        account = PairingStore.account()
+        pushState = PushStore.load()
+        pendingChallenge = MfaChallengeStore.load()
+        pinEnabled = PinStore.isEnabled
+        // Setting one of these saves it, so only what differs is set.
+        let minutes = IdleLock.validatedMinutes(UserDefaults.standard.integer(forKey: "idle-minutes"))
+        if idleMinutes != minutes { idleMinutes = minutes }
+        let theme = ThemeChoice(defaults: .standard)
+        if appearance != theme.appearance { appearance = theme.appearance }
+        if themePair != theme.pair { themePair = theme.pair }
+        isReady = true
+    }
+
     // MARK: - Lock
 
     /// One Face ID / passcode prompt releases the vault key; then the PIN, when one is set.
     func unlock() async {
-        guard lockState == .locked else { return }
+        guard isReady, lockState == .locked else { return }
         let generation = lockGeneration
         do {
             let context = try await UserPresence.evaluate(reason: "Unlock your KyAuth codes")
@@ -227,7 +247,7 @@ final class AppModel {
     /// lock screen built in the background must not use up the prompt meant for the return. A
     /// pending request uses it up without prompting, so a later activation does not prompt either.
     func autoUnlock() async {
-        guard lockState == .locked, UIApplication.shared.applicationState == .active,
+        guard isReady, lockState == .locked, UIApplication.shared.applicationState == .active,
               promptsUnlockOnLaunch, takeAutoUnlock(),
               pendingChallenge == nil, signOnRequest == nil else { return }
         await unlock()
@@ -419,6 +439,7 @@ final class AppModel {
     // MARK: - Push
 
     func didReceiveDeviceToken(_ token: Data) {
+        guard isReady else { return } // `AppDelegate.prepare` asks for it again
         let hex = PushStore.hex(token)
         PushStore.update { $0.latestToken = hex }
         pushState = PushStore.load()
@@ -457,7 +478,7 @@ final class AppModel {
     /// The one receive path for a KyIdentity push: open it with this pairing's keys, parse against
     /// this pairing, save, show.
     func handlePush(_ userInfo: [AnyHashable: Any]) {
-        guard let fields = try? PushPayload.fields(userInfo, keys: PushKeyStore.load()),
+        guard isReady, let fields = try? PushPayload.fields(userInfo, keys: PushKeyStore.load()),
               fields["type"] as? String == "mfa_challenge",
               let challenge = try? MfaPushParser.parse(fields, paired: account)
         else { return }
