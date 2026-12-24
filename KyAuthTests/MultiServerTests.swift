@@ -171,6 +171,26 @@ struct MultiServerKeychainTests {
         #expect(try Keychain.get(item) == broken)
     }
 
+    /// Started before the phone's first unlock: what the model read then is missing, and nothing is saved.
+    @Test func theAppReadsEverythingOnceTheStorageOpens() async throws {
+        defer { Self.clean() }
+        let model = AppModel(accounts: [], pushState: PushState(), isReady: false)
+        let saved = account("https://id.example.com")
+        let stored = PushStore.load()
+        try PairingStore.save(saved)
+
+        await model.unlock()
+        model.didReceiveDeviceToken(Data([0xea, 0x51]))
+        #expect(model.lockState == .locked)
+        #expect(PushStore.load() == stored)
+
+        model.loadStored()
+        #expect(model.isReady && model.accounts == [saved] && model.pushState == stored)
+        try PairingStore.save(account("https://id.krotri.app", id: "second"))
+        model.loadStored() // once only
+        #expect(model.accounts == [saved])
+    }
+
     /// 0.6.1's identifier, with its pairing and after an unpair.
     @Test(arguments: [true, false])
     func anUnreadableOldIdentifierIsKept(paired: Bool) throws {

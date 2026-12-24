@@ -19,6 +19,7 @@ struct KyAuthApp: App {
                 // Leaving the app locks it at once; the idle timer only covers the foreground.
                 delegate.model.lock(leavingApp: true)
             case .active:
+                delegate.prepare(UIApplication.shared)
                 delegate.model.checkIdle()
                 delegate.model.retryLoadingPairings()
                 delegate.model.retryUnsentResponses()
@@ -38,12 +39,22 @@ struct KyAuthApp: App {
 /// APNs registration and notification delivery. Every KyIdentity push goes through
 /// `AppModel.handlePush`, whichever way it arrives.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    let model: AppModel
+    let model = AppModel(isReady: false)
 
-    override init() {
-        LocalWipe.clearLeftoversFromPreviousInstall()
-        model = AppModel()
-        super.init()
+    /// Everything that needs the phone's storage, once it is open. iOS can start KyAuth before the phone's
+    /// first unlock; then this waits for the unlock, or for KyAuth to come to the foreground.
+    func prepare(_ application: UIApplication) {
+        let available = application.isProtectedDataAvailable
+        guard !model.isReady, available || application.applicationState == .active else { return }
+        LocalWipe.clearLeftoversFromPreviousInstall(protectedDataAvailable: available)
+        PairingStore.removeOrphans()
+        model.loadStored()
+        application.registerForRemoteNotifications()
+    }
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        prepare(application)
+        Task { await model.autoUnlock() } // does nothing unless KyAuth is in front and has not asked yet
     }
 
     func application(
@@ -51,12 +62,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         AppFont.applyToUIKit()
-        PairingStore.removeOrphans()
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "MFA_CHALLENGE", actions: [], intentIdentifiers: [], options: []),
         ])
-        application.registerForRemoteNotifications()
+        prepare(application)
         return true
     }
 
