@@ -39,8 +39,15 @@ enum LocalWipe {
         ) == .new {
             clearKeychain()
         }
+        guard !defaults.bool(forKey: installedKey) else { return }
+        // `UserDefaults` may still hold the empty answers of a start before the first unlock. The settings
+        // it lacks are put back before the first write, which could otherwise replace the file with little more
+        // than that write.
+        for (key, value) in (try? saved(in: preferences)) ?? [:] where defaults.object(forKey: key) == nil {
+            defaults.set(value, forKey: key)
+        }
         // Also after `unknown`: what is saved from now on belongs to this installation.
-        if !defaults.bool(forKey: installedKey) { defaults.set(true, forKey: installedKey) }
+        defaults.set(true, forKey: installedKey)
     }
 
     /// `UserDefaults` answers "not set" for a file it cannot read, so an absent marker proves nothing by
@@ -49,16 +56,22 @@ enum LocalWipe {
     static func installation(protectedDataAvailable: Bool, marked: Bool, vaultExists: Bool, preferences: URL) -> Installation {
         if marked || vaultExists { return .inUse }
         guard protectedDataAvailable else { return .unknown }
+        guard let saved = try? saved(in: preferences) else { return .unknown }
+        return saved[installedKey] as? Bool == true ? .inUse : .new
+    }
+
+    /// The settings file itself, past `UserDefaults`: empty when there is none; throws when it cannot be read.
+    private static func saved(in preferences: URL) throws -> [String: Any] {
         let data: Data
         do {
             data = try Data(contentsOf: preferences)
         } catch CocoaError.fileReadNoSuchFile {
-            return .new
-        } catch {
-            return .unknown
+            return [:]
         }
-        guard let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return .unknown }
-        return saved[installedKey] as? Bool == true ? .inUse : .new
+        guard let saved = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return saved
     }
 
     static var preferencesFile: URL {

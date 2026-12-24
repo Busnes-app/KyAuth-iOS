@@ -238,9 +238,13 @@ struct EarlyStartTests {
 
         let staleAnswer = try Phone()
         defer { staleAnswer.remove() }
-        try staleAnswer.savePreferences(["installed": true])
+        try staleAnswer.savePreferences(["installed": true, "idle-minutes": 15, "theme": "x"])
+        staleAnswer.defaults.set("y", forKey: "theme")
         staleAnswer.start(open: true)
         #expect(!staleAnswer.keychainCleared)
+        // The settings are put back before the first write, but not over what `UserDefaults` does know.
+        #expect(staleAnswer.defaults.integer(forKey: "idle-minutes") == 15)
+        #expect(staleAnswer.defaults.string(forKey: "theme") == "y")
 
         let unreadable = try Phone()
         defer { unreadable.remove() }
