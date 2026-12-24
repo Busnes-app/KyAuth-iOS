@@ -238,13 +238,9 @@ struct EarlyStartTests {
 
         let staleAnswer = try Phone()
         defer { staleAnswer.remove() }
-        try staleAnswer.savePreferences(["installed": true, "idle-minutes": 15, "theme": "x"])
-        staleAnswer.defaults.set("y", forKey: "theme")
+        try staleAnswer.savePreferences(["installed": true])
         staleAnswer.start(open: true)
         #expect(!staleAnswer.keychainCleared)
-        // The settings are put back before the first write, but not over what `UserDefaults` does know.
-        #expect(staleAnswer.defaults.integer(forKey: "idle-minutes") == 15)
-        #expect(staleAnswer.defaults.string(forKey: "theme") == "y")
 
         let unreadable = try Phone()
         defer { unreadable.remove() }
@@ -258,6 +254,24 @@ struct EarlyStartTests {
         try Data("not a property list".utf8).write(to: damaged.preferences)
         damaged.start(open: true)
         #expect(!damaged.keychainCleared)
+    }
+
+    /// The first write after a locked start must not replace the settings file with little more than itself.
+    /// Without a vault file, as after a wipe or in a new installation, an older file gives nothing back.
+    @Test func settingsComeBackOnlyBesideAVault() throws {
+        for marked in [true, false] {
+            for hasVault in [true, false] {
+                let phone = try Phone()
+                defer { phone.remove() }
+                try phone.savePreferences((marked ? ["installed": true] : [:]).merging(["idle-minutes": 15, "theme": "x"]) { $1 })
+                if hasVault { try phone.vault.save([], key: SymmetricKey(size: .bits256)) }
+                phone.defaults.set("y", forKey: "theme")
+                phone.start(open: true)
+                #expect(phone.defaults.integer(forKey: "idle-minutes") == (hasVault ? 15 : 0))
+                #expect(phone.defaults.string(forKey: "theme") == "y") // what `UserDefaults` does know wins
+                #expect(phone.keychainCleared == (!marked && !hasVault))
+            }
+        }
     }
 
     /// An uninstall removes the file, so one that is there belongs to this installation.
