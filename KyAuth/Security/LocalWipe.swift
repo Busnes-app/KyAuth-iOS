@@ -42,9 +42,10 @@ enum LocalWipe {
         guard !defaults.bool(forKey: installedKey) else { return }
         // `UserDefaults` may still hold the empty answers of a start before the first unlock. The settings
         // it lacks are put back before the first write, which could otherwise replace the file with little more
-        // than that write.
-        for (key, value) in (try? saved(in: preferences)) ?? [:] where defaults.object(forKey: key) == nil {
-            defaults.set(value, forKey: key)
+        // than that write. Only beside a vault file: a wipe and an uninstall delete it, so nothing from before
+        // either comes back.
+        if vault.exists, let saved = try? saved(in: preferences) {
+            for (key, value) in saved where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
         }
         // Also after `unknown`: what is saved from now on belongs to this installation.
         defaults.set(true, forKey: installedKey)
