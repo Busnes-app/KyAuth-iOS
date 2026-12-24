@@ -272,7 +272,13 @@ struct EarlyStartTests {
         #expect(try phone.vault.load(key: key) == entries)
     }
 
-    @Test func theAppReadsEverythingOnceTheStorageOpens() async throws {
+    /// CI builds this version unsigned, and an unsigned simulator app has no Keychain. A signed build runs this.
+    private nonisolated static let keychainWorks: Bool = {
+        defer { Keychain.delete("probe") }
+        return (try? Keychain.set(Data([1]), for: "probe")) != nil
+    }()
+
+    @Test(.enabled(if: keychainWorks)) func theAppReadsEverythingOnceTheStorageOpens() async throws {
         let saved = PairedAccount(serverUrl: "https://early.example", deviceId: "d-early", deviceName: "Phone", userId: "u")
         let before = PairingStore.account()
         defer {
