@@ -233,7 +233,9 @@ struct EarlyStartTests {
     @Test func whatCannotBeReadIsKept() throws {
         let closed = try Phone()
         defer { closed.remove() }
+        try closed.savePreferences(["installed": true])
         closed.start(open: false)
+        closed.start(open: true)
         #expect(!closed.keychainCleared)
 
         let staleAnswer = try Phone()
@@ -254,6 +256,58 @@ struct EarlyStartTests {
         try Data("not a property list".utf8).write(to: damaged.preferences)
         damaged.start(open: true)
         #expect(!damaged.keychainCleared)
+    }
+
+    @Test func nothingIsPreparedUntilTheStorageOpens() {
+        let delegate = AppDelegate()
+        delegate.prepare(.shared, available: false) // KyAuth is in front here, which does not open the storage
+        #expect(!delegate.model.isReady)
+        delegate.prepare(.shared, available: true)
+        #expect(delegate.model.isReady)
+    }
+
+    /// Settings are neither read nor saved before the storage opens, and reading them saves nothing.
+    @Test func settingsWaitForTheStorage() {
+        let defaults = UserDefaults.standard
+        let keys = ["idle-minutes", Appearance.defaultsKey, ThemePair.defaultsKey]
+        let before = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        let saved: [Any] = [15, Appearance.dark.rawValue, ThemePair.keystone.rawValue]
+        for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+
+        let model = AppModel(isReady: false)
+        #expect(model.idleMinutes == IdleLock.defaultMinutes && model.theme == ThemeChoice(pair: .heather, appearance: .system))
+        (model.idleMinutes, model.appearance, model.themePair) = (30, .light, .nord)
+        #expect(defaults.integer(forKey: "idle-minutes") == 15)
+        #expect(ThemeChoice(defaults: defaults) == ThemeChoice(pair: .keystone, appearance: .dark))
+        model.loadStored()
+        #expect(model.idleMinutes == 15 && model.theme == ThemeChoice(pair: .keystone, appearance: .dark))
+
+        for key in keys { defaults.removeObject(forKey: key) }
+        let unset = AppModel(isReady: false)
+        unset.loadStored()
+        #expect(keys.allSatisfy { defaults.object(forKey: $0) == nil })
+        unset.idleMinutes = 30
+        #expect(defaults.integer(forKey: "idle-minutes") == 30)
+    }
+
+    /// Nothing starts on the empty values of a closed start. A prompt, or its refusal, would leave a notice.
+    @Test func nothingRunsUntilTheStorageOpens() async {
+        let model = AppModel(isReady: false)
+        let challenge = MfaChallenge(
+            challengeId: "c", serverUrl: "https://early.example", purpose: "login", expiresAtEpochMs: .max
+        )
+        await model.unlock()
+        await model.autoUnlock()
+        await model.answer(challenge, approve: true, digits: "")
+        await model.refreshPendingChallenge()
+        await model.approveSignOn()
+        model.startDemo()
+        #expect(model.notice == nil && model.lockState == .locked && !model.isDemo)
+        let stored = PushStore.load()
+        model.didReceiveDeviceToken(Data([0xea, 0x51]))
+        #expect(PushStore.load() == stored) // nothing is written over what could not be read
+        #expect(model.pushState == PushState())
     }
 
     /// The first write after a locked start must not replace the settings file with little more than itself.

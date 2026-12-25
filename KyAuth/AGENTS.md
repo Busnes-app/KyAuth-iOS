@@ -167,8 +167,9 @@ only: no macOS, Mac Catalyst, visionOS or tvOS.
 - Keychain items are this-device-only and never synced; a fresh install erases leftovers. Only an installation known to be
   new does (`LocalWipe.installation`): no marker, no vault file, and a preferences file that is absent or readable without
   the marker. iOS can start KyAuth before the phone's first unlock, when all of that looks missing. `AppDelegate.prepare`
-  therefore waits for protected data (or the foreground) before it clears, reads or registers for push; until then
-  `AppModel.isReady` is false and nothing is saved. New startup work that reads or writes storage belongs in `prepare`.
+  therefore waits for protected data before it clears, reads or registers for push; until then `AppModel.isReady` is
+  false, nothing saved is read or written, and one push and one sign-on link wait in memory for `loadStored`. New startup
+  work that reads or writes storage belongs in `prepare`.
 - Only an absent vault file loads as empty; an empty or unreadable file is an error and saving
   stays disabled, so a write can never replace entries that failed to load.
 - A vault file whose key is gone (the passcode was removed) is never given a new key: it unlocks
