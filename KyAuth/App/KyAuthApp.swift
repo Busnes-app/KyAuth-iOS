@@ -11,7 +11,10 @@ struct KyAuthApp: App {
         WindowGroup {
             RootView()
                 .environment(delegate.model)
-                .onOpenURL { delegate.model.handleOpenURL($0) }
+                .onOpenURL {
+                    delegate.prepare(UIApplication.shared)
+                    delegate.model.handleOpenURL($0)
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -41,10 +44,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     let model = AppModel(isReady: false)
 
     /// Everything that needs the phone's storage, once it is open. iOS can start KyAuth before the phone's
-    /// first unlock; then this waits for the unlock, or for KyAuth to come to the foreground.
-    func prepare(_ application: UIApplication) {
-        let available = application.isProtectedDataAvailable
-        guard !model.isReady, available || application.applicationState == .active else { return }
+    /// first unlock; then this does nothing, and is called again when the storage opens, when KyAuth comes
+    /// to the front, and for a push or a link.
+    func prepare(_ application: UIApplication, available: Bool? = nil) {
+        let available = available ?? application.isProtectedDataAvailable
+        guard !model.isReady, available else { return }
         LocalWipe.clearLeftoversFromPreviousInstall(protectedDataAvailable: available)
         model.loadStored()
         application.registerForRemoteNotifications()
@@ -52,7 +56,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
         prepare(application)
-        Task { await model.autoUnlock() } // does nothing unless KyAuth is in front and has not asked yet
+        model.retryUnsentResponses()
+        Task {
+            await model.refreshPendingChallenge()
+            await model.autoUnlock() // does nothing unless KyAuth is in front and has not asked yet
+        }
     }
 
     func application(
@@ -89,12 +97,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let userInfo = notification.request.content.userInfo
-        await MainActor.run { model.handlePush(userInfo) }
+        await MainActor.run {
+            prepare(UIApplication.shared)
+            model.handlePush(userInfo)
+        }
         return [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
-        await MainActor.run { model.handlePush(userInfo) }
+        await MainActor.run {
+            prepare(UIApplication.shared)
+            model.handlePush(userInfo)
+        }
     }
 }

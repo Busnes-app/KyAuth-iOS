@@ -233,7 +233,9 @@ struct EarlyStartTests {
     @Test func whatCannotBeReadIsKept() throws {
         let closed = try Phone()
         defer { closed.remove() }
+        try closed.savePreferences(["installed": true])
         closed.start(open: false)
+        closed.start(open: true)
         #expect(!closed.keychainCleared)
 
         let staleAnswer = try Phone()
@@ -254,6 +256,58 @@ struct EarlyStartTests {
         try Data("not a property list".utf8).write(to: damaged.preferences)
         damaged.start(open: true)
         #expect(!damaged.keychainCleared)
+    }
+
+    @Test func nothingIsPreparedUntilTheStorageOpens() {
+        let delegate = AppDelegate()
+        delegate.prepare(.shared, available: false) // KyAuth is in front here, which does not open the storage
+        #expect(!delegate.model.isReady)
+        delegate.prepare(.shared, available: true)
+        #expect(delegate.model.isReady)
+    }
+
+    /// Settings are neither read nor saved before the storage opens, and reading them saves nothing.
+    @Test func settingsWaitForTheStorage() {
+        let defaults = UserDefaults.standard
+        let keys = ["idle-minutes", Appearance.defaultsKey, ThemePair.defaultsKey]
+        let before = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        let saved: [Any] = [15, Appearance.dark.rawValue, ThemePair.ocean.rawValue]
+        for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+
+        let model = AppModel(isReady: false)
+        #expect(model.idleMinutes == IdleLock.defaultMinutes && model.theme == ThemeChoice(pair: .busnes, appearance: .system))
+        (model.idleMinutes, model.appearance, model.themePair) = (30, .light, .nord)
+        #expect(defaults.integer(forKey: "idle-minutes") == 15)
+        #expect(ThemeChoice(defaults: defaults) == ThemeChoice(pair: .ocean, appearance: .dark))
+        model.loadStored()
+        #expect(model.idleMinutes == 15 && model.theme == ThemeChoice(pair: .ocean, appearance: .dark))
+
+        for key in keys { defaults.removeObject(forKey: key) }
+        let unset = AppModel(isReady: false)
+        unset.loadStored()
+        #expect(keys.allSatisfy { defaults.object(forKey: $0) == nil })
+        unset.idleMinutes = 30
+        #expect(defaults.integer(forKey: "idle-minutes") == 30)
+    }
+
+    /// Nothing starts on the empty values of a closed start. A prompt, or its refusal, would leave a notice.
+    @Test func nothingRunsUntilTheStorageOpens() async {
+        let model = AppModel(isReady: false)
+        let challenge = MfaChallenge(
+            challengeId: "c", serverUrl: "https://early.example", purpose: "login", expiresAtEpochMs: .max
+        )
+        await model.unlock()
+        await model.autoUnlock()
+        await model.answer(challenge, approve: true, digits: "")
+        await model.refreshPendingChallenge()
+        await model.approveSignOn()
+        model.startDemo()
+        #expect(model.notice == nil && model.lockState == .locked && !model.isDemo)
+        let stored = PushStore.load()
+        model.didReceiveDeviceToken(Data([0xea, 0x51]))
+        #expect(PushStore.load() == stored) // nothing is written over what could not be read
+        #expect(model.pushState == PushState())
     }
 
     /// The first write after a locked start must not replace the settings file with little more than itself.
@@ -292,26 +346,75 @@ struct EarlyStartTests {
         return (try? Keychain.set(Data([1]), for: "probe")) != nil
     }()
 
-    @Test(.enabled(if: keychainWorks)) func theAppReadsEverythingOnceTheStorageOpens() async throws {
-        let saved = PairedAccount(serverUrl: "https://early.example", deviceId: "d-early", deviceName: "Phone", userId: "u")
-        let before = PairingStore.account()
+    private var soon: Int64 { Int64(Date().timeIntervalSince1970 * 1000) + 60_000 }
+
+    /// Runs `body` with what other tests, or the app itself, saved put back afterwards. No `await` in it: other
+    /// suites use the same Keychain.
+    private func keepingKeychain(_ body: () throws -> Void) rethrows {
+        let push = PushStore.load(), pin = PinStore.isEnabled, paired = PairingStore.account()
         defer {
             PairingStore.clear()
-            if let before { try? PairingStore.save(before) }
+            MfaChallengeStore.clear()
+            if let paired { try? PairingStore.save(paired) }
+            PushStore.update { $0 = push }
+            if !pin { Keychain.delete("pin-enabled") }
         }
-        let model = AppModel(account: nil, pushState: PushState(), isReady: false) // as read from closed storage
-        let stored = PushStore.load()
-        try PairingStore.save(saved)
+        try body()
+    }
 
-        await model.unlock()
-        model.didReceiveDeviceToken(Data([0xea, 0x51]))
-        #expect(model.lockState == .locked)
-        #expect(PushStore.load() == stored) // nothing is written over what could not be read
+    @Test(.enabled(if: keychainWorks)) func theAppReadsEverythingOnceTheStorageOpens() throws {
+        let saved = PairedAccount(serverUrl: "https://early.example", deviceId: "d-early", deviceName: "Phone", userId: "u", canSignOn: true)
+        let challenge = MfaChallenge(
+            challengeId: "c-early", serverUrl: saved.serverUrl, purpose: "login", expiresAtEpochMs: soon
+        )
+        try keepingKeychain {
+            try PairingStore.save(saved)
+            PushStore.update { $0.latestToken = "ea51" }
+            MfaChallengeStore.save(challenge)
+            try Keychain.set(Data([1]), for: "pin-enabled")
 
-        model.loadStored()
-        #expect(model.isReady && model.account == saved && model.pushState == stored)
-        try PairingStore.save(PairedAccount(serverUrl: "https://other.example", deviceId: "d", deviceName: "Phone"))
-        model.loadStored() // once only
-        #expect(model.account == saved)
+            let model = AppModel(isReady: false)
+            #expect(model.account == nil && model.pushState == PushState() && model.pendingChallenge == nil && !model.pinEnabled)
+            model.loadStored()
+            #expect(model.isReady && model.account == saved && model.pinEnabled)
+            #expect(model.pushState.latestToken == "ea51")
+            #expect(model.pendingChallenge == challenge)
+
+            try PairingStore.save(PairedAccount(serverUrl: "https://other.example", deviceId: "d", deviceName: "Phone"))
+            model.loadStored() // once only
+            #expect(model.account == saved)
+        }
+    }
+
+    /// A push and a sign-on link that open the app before the storage does are kept, not lost or refused.
+    @Test(.enabled(if: keychainWorks)) func aPushAndALinkWaitForTheStorage() throws {
+        let saved = PairedAccount(serverUrl: "https://early.example", deviceId: "d-early", deviceName: "Phone", userId: "u", canSignOn: true)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nonce = String(repeating: "A", count: 43)
+        let file = root.appendingPathComponent("requests/\(nonce).json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: [
+            "v": 1, "nonce": nonce, "consumer": "org.kysecurity.mail", "clientId": "kypost",
+            "origin": "https://mail.example.com", "issuer": saved.serverUrl,
+            "createdAtMs": Int64(Date().timeIntervalSince1970 * 1000),
+        ] as [String: Any]).write(to: file)
+        try keepingKeychain {
+            try PairingStore.save(saved)
+            let model = AppModel(makeHandoff: { SignOnHandoff(root: root) }, isReady: false)
+            let expires = String(soon)
+            func push(_ id: String) -> [String: String] {
+                ["type": "mfa_challenge", "challengeId": id, "deviceId": "d-early", "deviceUserId": "u",
+                 "purpose": "login", "expiresAtEpochMs": expires]
+            }
+            model.handlePush(push("tapped"))
+            model.handleOpenURL(URL(string: "kyauth://signon?nonce=\(nonce)")!)
+            #expect(model.pendingChallenge == nil && model.signOnRequest == nil && model.signOnNotice == nil)
+            #expect(FileManager.default.fileExists(atPath: file.path))
+
+            model.loadStored()
+            #expect(model.pendingChallenge?.challengeId == "tapped")
+            #expect(model.signOnRequest?.nonce == nonce && model.signOnNotice == nil)
+        }
     }
 }
