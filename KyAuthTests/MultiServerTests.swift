@@ -171,6 +171,79 @@ struct MultiServerKeychainTests {
         #expect(try Keychain.get(item) == broken)
     }
 
+    private var soon: Int64 { Int64(Date().timeIntervalSince1970 * 1000) + 60_000 }
+
+    /// Runs `body` with what other tests, or the app itself, saved put back afterwards. No `await` in it: other
+    /// suites use the same Keychain.
+    private func keepingKeychain(_ body: () throws -> Void) rethrows {
+        let push = PushStore.load(), pin = PinStore.isEnabled
+        defer {
+            Self.clean()
+            PushStore.update { $0 = push }
+            if !pin { Keychain.delete("pin-enabled") }
+        }
+        try body()
+    }
+
+    @Test func theAppReadsEverythingOnceTheStorageOpens() throws {
+        let saved = account("https://early.example", device: "d-early")
+        let challenge = MfaChallenge(
+            challengeId: "c-early", serverUrl: saved.serverUrl, purpose: "login", expiresAtEpochMs: soon,
+            pairingId: saved.id, deviceId: saved.deviceId
+        )
+        try keepingKeychain {
+            try KeychainCodable.save(saved, "pairing") // as 0.6.1 left it: reading the pairings moves it
+            PushStore.update { $0.latestToken = "ea51" }
+            MfaChallengeStore.save(challenge)
+            try Keychain.set(Data([1]), for: "pin-enabled")
+
+            let model = AppModel(isReady: false)
+            #expect(model.accounts.isEmpty && model.pushState == PushState() && model.pendingChallenge == nil && !model.pinEnabled)
+            #expect(Keychain.exists("pairing"))
+            model.loadStored()
+            #expect(model.isReady && model.accounts == [saved] && model.pinEnabled)
+            #expect(model.pushState.latestToken == "ea51")
+            #expect(model.pendingChallenge == challenge)
+
+            try PairingStore.save(account("https://id.krotri.app", id: "second"))
+            model.loadStored() // once only
+            #expect(model.accounts == [saved])
+        }
+    }
+
+    /// A push and a sign-on link that open the app before the storage does are kept, not lost or refused.
+    @Test func aPushAndALinkWaitForTheStorage() throws {
+        let saved = account("https://early.example", device: "d-early")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nonce = String(repeating: "A", count: 43)
+        let file = root.appendingPathComponent("requests/\(nonce).json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: [
+            "v": 1, "nonce": nonce, "consumer": "org.kysecurity.mail", "clientId": "kypost",
+            "origin": "https://mail.example.com", "issuer": saved.serverUrl,
+            "createdAtMs": Int64(Date().timeIntervalSince1970 * 1000),
+        ] as [String: Any]).write(to: file)
+        try keepingKeychain {
+            try PairingStore.save(saved)
+            let model = AppModel(makeHandoff: { SignOnHandoff(root: root) }, isReady: false)
+            let expires = String(soon)
+            func push(_ id: String) -> [String: String] {
+                ["type": "mfa_challenge", "challengeId": id, "deviceId": "d-early", "deviceUserId": "u",
+                 "purpose": "login", "expiresAtEpochMs": expires]
+            }
+            model.handlePush(push("tapped"), opened: true)
+            model.handlePush(push("later")) // still in Notification Centre, unlike the tapped one
+            model.handleOpenURL(URL(string: "kyauth://signon?nonce=\(nonce)")!)
+            #expect(model.pendingChallenge == nil && model.signOnRequest == nil && model.signOnNotice == nil)
+            #expect(FileManager.default.fileExists(atPath: file.path))
+
+            model.loadStored()
+            #expect(model.pendingChallenge?.challengeId == "tapped")
+            #expect(model.signOnRequest?.nonce == nonce && model.signOnNotice == nil)
+        }
+    }
+
     /// 0.6.1's identifier, with its pairing and after an unpair.
     @Test(arguments: [true, false])
     func anUnreadableOldIdentifierIsKept(paired: Bool) throws {

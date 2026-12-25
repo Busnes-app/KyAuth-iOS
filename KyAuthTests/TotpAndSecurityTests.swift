@@ -176,3 +176,167 @@ struct AppearanceTests {
         #expect(Appearance(stored: "dark") == .dark)
     }
 }
+
+/// iOS can start KyAuth after a restart, before the phone's first unlock, while its files are closed.
+@MainActor
+struct EarlyStartTests {
+    /// One installation's files, with a marker for what was done to its Keychain items.
+    private final class Phone {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "early-start-\(UUID().uuidString)"
+        var keychainCleared = false
+        var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
+        var preferences: URL { directory.appendingPathComponent("p.plist") }
+        var vault: TotpVault { TotpVault(file: directory.appendingPathComponent("vault.bin"), keyAccount: suite) }
+
+        init() throws { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+
+        func savePreferences(_ values: [String: Any]) throws {
+            try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0).write(to: preferences)
+        }
+
+        func start(open: Bool) {
+            LocalWipe.clearLeftoversFromPreviousInstall(
+                protectedDataAvailable: open, defaults: defaults, preferences: preferences, vault: vault
+            ) { keychainCleared = true }
+        }
+
+        func remove() {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    @Test func aNewInstallationClearsLeftoversOnce() throws {
+        for preferences in [nil, ["AppleLanguages": ["en"]]] as [[String: Any]?] {
+            let phone = try Phone()
+            defer { phone.remove() }
+            if let preferences { try phone.savePreferences(preferences) }
+            phone.start(open: true)
+            #expect(phone.keychainCleared)
+            phone.keychainCleared = false
+            phone.start(open: true)
+            #expect(!phone.keychainCleared)
+        }
+    }
+
+    @Test func anUpdateClearsNothing() throws {
+        let phone = try Phone()
+        defer { phone.remove() }
+        phone.defaults.set(true, forKey: "installed") // what 0.6.0 and 0.6.1 left
+        phone.start(open: true)
+        phone.start(open: false)
+        #expect(!phone.keychainCleared)
+    }
+
+    /// `UserDefaults` says "not set" for a file it can't read; every case here has no marker in it.
+    @Test func whatCannotBeReadIsKept() throws {
+        let closed = try Phone()
+        defer { closed.remove() }
+        try closed.savePreferences(["installed": true])
+        closed.start(open: false)
+        closed.start(open: true)
+        #expect(!closed.keychainCleared)
+
+        let staleAnswer = try Phone()
+        defer { staleAnswer.remove() }
+        try staleAnswer.savePreferences(["installed": true])
+        staleAnswer.start(open: true)
+        #expect(!staleAnswer.keychainCleared)
+
+        let unreadable = try Phone()
+        defer { unreadable.remove() }
+        try unreadable.savePreferences(["AppleLanguages": ["en"]])
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.preferences.path)
+        unreadable.start(open: true)
+        #expect(!unreadable.keychainCleared)
+
+        let damaged = try Phone()
+        defer { damaged.remove() }
+        try Data("not a property list".utf8).write(to: damaged.preferences)
+        damaged.start(open: true)
+        #expect(!damaged.keychainCleared)
+    }
+
+    @Test func nothingIsPreparedUntilTheStorageOpens() {
+        let delegate = AppDelegate()
+        delegate.prepare(.shared, available: false) // KyAuth is in front here, which does not open the storage
+        #expect(!delegate.model.isReady)
+        delegate.prepare(.shared, available: true)
+        #expect(delegate.model.isReady)
+    }
+
+    /// Settings are neither read nor saved before the storage opens, and reading them saves nothing.
+    @Test func settingsWaitForTheStorage() {
+        let defaults = UserDefaults.standard
+        let keys = ["idle-minutes", Appearance.defaultsKey, ThemePair.defaultsKey]
+        let before = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        let saved: [Any] = [15, Appearance.dark.rawValue, ThemePair.keystone.rawValue]
+        for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+
+        let model = AppModel(isReady: false)
+        #expect(model.idleMinutes == IdleLock.defaultMinutes && model.theme == ThemeChoice(pair: .heather, appearance: .system))
+        (model.idleMinutes, model.appearance, model.themePair) = (30, .light, .nord)
+        #expect(defaults.integer(forKey: "idle-minutes") == 15)
+        #expect(ThemeChoice(defaults: defaults) == ThemeChoice(pair: .keystone, appearance: .dark))
+        model.loadStored()
+        #expect(model.idleMinutes == 15 && model.theme == ThemeChoice(pair: .keystone, appearance: .dark))
+
+        for key in keys { defaults.removeObject(forKey: key) }
+        let unset = AppModel(isReady: false)
+        unset.loadStored()
+        #expect(keys.allSatisfy { defaults.object(forKey: $0) == nil })
+        unset.idleMinutes = 30
+        #expect(defaults.integer(forKey: "idle-minutes") == 30)
+    }
+
+    /// Nothing starts on the empty values of a closed start. A prompt, or its refusal, would leave a notice.
+    @Test func nothingRunsUntilTheStorageOpens() async {
+        let model = AppModel(isReady: false)
+        let challenge = MfaChallenge(
+            challengeId: "c", serverUrl: "https://early.example", purpose: "login", expiresAtEpochMs: .max
+        )
+        await model.unlock()
+        await model.autoUnlock()
+        await model.answer(challenge, approve: true, digits: "")
+        await model.refreshPendingChallenge()
+        await model.approveSignOn()
+        model.startDemo()
+        #expect(model.notice == nil && model.lockState == .locked && !model.isDemo)
+        let stored = PushStore.load()
+        model.didReceiveDeviceToken(Data([0xea, 0x51]))
+        #expect(PushStore.load() == stored) // nothing is written over what could not be read
+        #expect(model.pushState == PushState())
+    }
+
+    /// The first write after a locked start must not replace the settings file with little more than itself.
+    /// Without a vault file, as after a wipe or in a new installation, an older file gives nothing back.
+    @Test func settingsComeBackOnlyBesideAVault() throws {
+        for marked in [true, false] {
+            for hasVault in [true, false] {
+                let phone = try Phone()
+                defer { phone.remove() }
+                try phone.savePreferences((marked ? ["installed": true] : [:]).merging(["idle-minutes": 15, "theme": "x"]) { $1 })
+                if hasVault { try phone.vault.save([], key: SymmetricKey(size: .bits256)) }
+                phone.defaults.set("y", forKey: "theme")
+                phone.start(open: true)
+                #expect(phone.defaults.integer(forKey: "idle-minutes") == (hasVault ? 15 : 0))
+                #expect(phone.defaults.string(forKey: "theme") == "y") // what `UserDefaults` does know wins
+                #expect(phone.keychainCleared == (!marked && !hasVault))
+            }
+        }
+    }
+
+    /// An uninstall removes the file, so one that is there belongs to this installation.
+    @Test func aVaultFileMeansTheInstallationIsInUse() throws {
+        let phone = try Phone()
+        defer { phone.remove() }
+        let key = SymmetricKey(size: .bits256)
+        let entries = [try TotpEntry(title: "A", secretBase32: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")]
+        try phone.vault.save(entries, key: key)
+        phone.start(open: true)
+        #expect(!phone.keychainCleared)
+        #expect(try phone.vault.load(key: key) == entries)
+    }
+}

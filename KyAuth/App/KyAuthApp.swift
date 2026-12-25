@@ -11,7 +11,10 @@ struct KyAuthApp: App {
         WindowGroup {
             RootView()
                 .environment(delegate.model)
-                .onOpenURL { delegate.model.handleOpenURL($0) }
+                .onOpenURL {
+                    delegate.prepare(UIApplication.shared)
+                    delegate.model.handleOpenURL($0)
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -19,6 +22,7 @@ struct KyAuthApp: App {
                 // Leaving the app locks it at once; the idle timer only covers the foreground.
                 delegate.model.lock(leavingApp: true)
             case .active:
+                delegate.prepare(UIApplication.shared)
                 delegate.model.checkIdle()
                 delegate.model.retryLoadingPairings()
                 delegate.model.retryUnsentResponses()
@@ -38,12 +42,28 @@ struct KyAuthApp: App {
 /// APNs registration and notification delivery. Every KyIdentity push goes through
 /// `AppModel.handlePush`, whichever way it arrives.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    let model: AppModel
+    let model = AppModel(isReady: false)
 
-    override init() {
-        LocalWipe.clearLeftoversFromPreviousInstall()
-        model = AppModel()
-        super.init()
+    /// Everything that needs the phone's storage, once it is open. iOS can start KyAuth before the phone's
+    /// first unlock; then this does nothing, and is called again when the storage opens, when KyAuth comes
+    /// to the front, and for a push or a link.
+    func prepare(_ application: UIApplication, available: Bool? = nil) {
+        let available = available ?? application.isProtectedDataAvailable
+        guard !model.isReady, available else { return }
+        LocalWipe.clearLeftoversFromPreviousInstall(protectedDataAvailable: available)
+        PairingStore.removeOrphans()
+        model.loadStored()
+        application.registerForRemoteNotifications()
+    }
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        prepare(application)
+        model.retryLoadingPairings()
+        model.retryUnsentResponses()
+        Task {
+            await model.refreshPendingChallenge()
+            await model.autoUnlock() // does nothing unless KyAuth is in front and has not asked yet
+        }
     }
 
     func application(
@@ -51,12 +71,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         AppFont.applyToUIKit()
-        PairingStore.removeOrphans()
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "MFA_CHALLENGE", actions: [], intentIdentifiers: [], options: []),
         ])
-        application.registerForRemoteNotifications()
+        prepare(application)
         return true
     }
 
@@ -81,12 +100,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let userInfo = notification.request.content.userInfo
-        await MainActor.run { model.handlePush(userInfo) }
+        await MainActor.run {
+            prepare(UIApplication.shared)
+            model.handlePush(userInfo)
+        }
         return [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
-        await MainActor.run { model.handlePush(userInfo, opened: true) }
+        await MainActor.run {
+            prepare(UIApplication.shared)
+            model.handlePush(userInfo, opened: true)
+        }
     }
 }

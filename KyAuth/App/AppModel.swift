@@ -18,6 +18,12 @@ final class AppModel {
         case unlocked
     }
 
+    /// False from a start until `loadStored`, once the phone's storage is open. Until then nothing saved is
+    /// read, written or acted on.
+    private(set) var isReady: Bool
+    /// The push and the sign-on link that came before that, for `loadStored`.
+    private var earlyPush: (userInfo: [AnyHashable: Any], opened: Bool)?
+    private var earlyURL: URL?
     private(set) var lockState: LockState = .locked
     private(set) var entries: [TotpEntry] = []
     private(set) var vaultError: String?
@@ -32,7 +38,7 @@ final class AppModel {
     private(set) var pairingsError: String?
     private(set) var pendingChallenge: MfaChallenge?
     private(set) var pushState: PushState
-    private(set) var pinEnabled = PinStore.isEnabled
+    private(set) var pinEnabled: Bool
     private(set) var signOnRequest: SignOnRequest?
     /// A sign-on that could not be read or answered, shown once.
     var signOnNotice: String?
@@ -78,15 +84,15 @@ final class AppModel {
     private var autoUnlockArmed = true
 
     var idleMinutes: Int {
-        didSet { UserDefaults.standard.set(idleMinutes, forKey: "idle-minutes") }
+        didSet { if isReady { UserDefaults.standard.set(idleMinutes, forKey: "idle-minutes") } }
     }
 
     var appearance: Appearance {
-        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: Appearance.defaultsKey) }
+        didSet { if isReady { UserDefaults.standard.set(appearance.rawValue, forKey: Appearance.defaultsKey) } }
     }
 
     var themePair: ThemePair {
-        didSet { UserDefaults.standard.set(themePair.rawValue, forKey: ThemePair.defaultsKey) }
+        didSet { if isReady { UserDefaults.standard.set(themePair.rawValue, forKey: ThemePair.defaultsKey) } }
     }
 
     var theme: ThemeChoice { ThemeChoice(pair: themePair, appearance: appearance) }
@@ -110,16 +116,20 @@ final class AppModel {
 
     init(
         accounts: [PairedAccount]? = nil,
-        pushState: PushState = PushStore.load(),
-        makeHandoff: @escaping () -> SignOnHandoff? = { SignOnHandoff() }
+        pushState: @autoclosure () -> PushState = PushStore.load(),
+        makeHandoff: @escaping () -> SignOnHandoff? = { SignOnHandoff() },
+        isReady: Bool = true
     ) {
-        self.accounts = accounts ?? []
-        self.pushState = pushState
+        self.isReady = isReady
+        self.accounts = isReady ? accounts ?? [] : []
+        self.pushState = isReady ? pushState() : PushState()
+        pinEnabled = isReady && PinStore.isEnabled
         self.makeHandoff = makeHandoff
-        idleMinutes = IdleLock.validatedMinutes(UserDefaults.standard.integer(forKey: "idle-minutes"))
-        let theme = ThemeChoice(defaults: .standard)
+        idleMinutes = isReady ? Self.savedIdleMinutes : IdleLock.defaultMinutes
+        let theme = isReady ? ThemeChoice(defaults: .standard) : ThemeChoice(pair: .heather, appearance: .system)
         appearance = theme.appearance
         themePair = theme.pair
+        guard isReady else { return }
         if accounts == nil { loadPairings() }
         reloadPendingChallenge()
     }
@@ -141,11 +151,33 @@ final class AppModel {
         if pairingsError != nil, !isPairing { loadPairings() }
     }
 
+    private static var savedIdleMinutes: Int {
+        IdleLock.validatedMinutes(UserDefaults.standard.integer(forKey: "idle-minutes"))
+    }
+
+    /// Reads everything saved, once the phone's storage is open, then takes the push or link that came
+    /// earlier. `isReady` is set after the settings, so reading them does not save them.
+    func loadStored() {
+        guard !isReady else { return }
+        loadPairings()
+        pushState = PushStore.load()
+        reloadPendingChallenge()
+        pinEnabled = PinStore.isEnabled
+        idleMinutes = Self.savedIdleMinutes
+        let theme = ThemeChoice(defaults: .standard)
+        appearance = theme.appearance
+        themePair = theme.pair
+        isReady = true
+        if let earlyPush { handlePush(earlyPush.userInfo, opened: earlyPush.opened) }
+        if let earlyURL { handleOpenURL(earlyURL) }
+        (earlyPush, earlyURL) = (nil, nil)
+    }
+
     // MARK: - Lock
 
     /// One Face ID / passcode prompt releases the vault key; then the PIN, when one is set.
     func unlock() async {
-        guard lockState == .locked else { return }
+        guard isReady, lockState == .locked else { return }
         let generation = lockGeneration
         do {
             let context = try await UserPresence.evaluate(reason: "Unlock your \(Brand.name) codes")
@@ -272,7 +304,7 @@ final class AppModel {
     /// lock screen built in the background must not use up the prompt meant for the return. A
     /// pending request uses it up without prompting, so a later activation does not prompt either.
     func autoUnlock() async {
-        guard lockState == .locked, UIApplication.shared.applicationState == .active,
+        guard isReady, lockState == .locked, UIApplication.shared.applicationState == .active,
               promptsUnlockOnLaunch, takeAutoUnlock(),
               pendingChallenge == nil, signOnRequest == nil else { return }
         await unlock()
@@ -772,6 +804,7 @@ final class AppModel {
     // MARK: - Push
 
     func didReceiveDeviceToken(_ token: Data) {
+        guard isReady else { return } // `AppDelegate.prepare` asks for it again
         let hex = PushStore.hex(token)
         PushStore.update { $0.latestToken = hex }
         pushState = PushStore.load()
@@ -831,6 +864,11 @@ final class AppModel {
     /// against that same pairing, save, show. Another server's request never takes over the card on
     /// screen, unless the user tapped its notification (`opened`).
     func handlePush(_ userInfo: [AnyHashable: Any], opened: Bool = false) {
+        guard isReady else {
+            // One the user tapped stays: its notification is gone. The others are still delivered.
+            if opened || earlyPush?.opened != true { earlyPush = (userInfo, opened) }
+            return
+        }
         learnDeviceIds(from: userInfo)
         let matches = holders.compactMap { account -> MfaChallenge? in
             guard let fields = try? PushPayload.fields(userInfo, keys: PushKeyStore.load(account.id)),
@@ -877,7 +915,7 @@ final class AppModel {
 
     /// Picks up a request whose notification the user did not tap.
     func refreshPendingChallenge() async {
-        guard !isDemo else { return }
+        guard isReady, !isDemo else { return }
         for notification in await UNUserNotificationCenter.current().deliveredNotifications()
             .sorted(by: { $0.date < $1.date }) {
             handlePush(notification.request.content.userInfo)
@@ -887,6 +925,7 @@ final class AppModel {
 
     /// Approve needs the two digits the browser shows; a wrong number is a denial at the server.
     func answer(_ challenge: MfaChallenge, approve: Bool, digits: String) async {
+        guard isReady else { return }
         if isDemo { return answerDemo(challenge, approve: approve, digits: digits) }
         if approve && !MfaMessage.isTwoDigits(digits) {
             notice = "Enter the two-digit number shown on the sign-in screen."
@@ -953,7 +992,7 @@ final class AppModel {
 
     /// Opens the codes screen without Face ID, the vault or a pairing. A paired phone never runs it.
     func startDemo() {
-        guard isUnpaired, signOnRequest == nil else { return }
+        guard isReady, isUnpaired, signOnRequest == nil else { return }
         lock()
         pairingDraft = nil
         resumePairing = false
@@ -988,6 +1027,8 @@ final class AppModel {
 
     func handleOpenURL(_ url: URL, now: Date = Date()) {
         guard url.scheme?.lowercased() == "kyauth", url.host?.lowercased() == "signon" else { return }
+        // Taking the request uses it up, so it waits until the pairing it is for can be read.
+        guard isReady else { return earlyURL = url }
         let nonce = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "nonce" })?.value ?? ""
         guard let handoff = makeHandoff() else {
@@ -1028,7 +1069,7 @@ final class AppModel {
     }
 
     func approveSignOn(now: () -> Date = { Date() }) async {
-        guard let request = signOnRequest else { return }
+        guard isReady, let request = signOnRequest else { return }
         // Approving this request approves no other one that took its place.
         func current() -> Bool { signOnRequest?.nonce == request.nonce }
         // Its consumer stopped waiting: an ID token for it would be thrown away.
